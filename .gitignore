@@ -1,0 +1,25 @@
+# Node / MCP server
+server/node_modules/
+server/dist/
+*.log
+npm-debug.log*
+
+# Godot
+.godot/
+*.import
+!icon.svg.import
+export_presets.cfg
+.mono/
+data_*/
+mono_crash.*.json
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Local secrets and machine-specific config
+.env
+.env.*
+*.local.json

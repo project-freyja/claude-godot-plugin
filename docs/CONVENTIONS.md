@@ -1,0 +1,86 @@
+# Conventions
+
+These keep the codebase consistent across many short sessions. When a rule
+here is wrong, change the rule, then the code.
+
+## Repo
+
+- One concern per commit. Subject line imperative, under 60 characters, no
+  trailing period. Body says why, not what.
+- Branch names: `feat/<thing>`, `fix/<thing>`, `docs/<thing>`. Small work can
+  land on `main` directly while the project is solo.
+- Docs live in `docs/`. No stray markdown elsewhere except `README.md` and
+  `CLAUDE.md`.
+- Every MCP tool is specified in `docs/TOOLS.md` before or alongside its
+  implementation.
+
+## GDScript (addon)
+
+- Godot 4.7. Static typing on every variable, parameter and return.
+- `snake_case` for variables, functions, signals, files. `PascalCase` for
+  classes and node names. `SCREAMING_SNAKE` for constants.
+- Private members prefixed `_`. No `class_name` unless another file needs the
+  type.
+- One class per file. File name matches the class in snake_case.
+- `@tool` only on scripts that must run in the editor.
+- Editor mutations go through `EditorUndoRedoManager` with a human-readable
+  action name, so every change Claude makes is one undo step.
+- Never `print()` in shipped addon code. Use the bridge logger
+  (`ClaudeBridgeLog.info/warn/error`) so output is also returned to the MCP
+  server.
+- JSON over the wire uses the Godot `JSON` class. Variants that do not
+  round-trip (Vector2, Color, NodePath, Object refs) are serialized by the
+  bridge's `Codec` helper, never ad hoc.
+
+## TypeScript (server)
+
+- Node 22+, ESM, `strict: true`. No `any`; use `unknown` and narrow.
+- Every tool input is a zod schema. The schema is the documentation; keep
+  `.describe()` on every field.
+- Tools are thin: validate, forward to the bridge, shape the response. Logic
+  that touches the editor belongs in GDScript.
+- Errors returned to Claude are structured: `{ ok: false, code, message,
+  hint? }`. Codes are listed in `docs/TOOLS.md`.
+- Format with Prettier defaults, lint with ESLint recommended. No style
+  arguments.
+
+## Tool naming
+
+`godot_<area>_<verb>` where area is one of:
+`project`, `scene`, `node`, `script`, `resource`, `run`, `game`, `editor`.
+
+Verbs: `get`, `list`, `set`, `create`, `delete`, `move`, `start`, `stop`,
+`send`, `capture`, `search`.
+
+Examples: `godot_scene_get_tree`, `godot_node_set_property`,
+`godot_run_start`, `godot_game_capture_screenshot`.
+
+## Wire protocol
+
+- MCP server to addon: JSON-RPC 2.0 over a local WebSocket, default port
+  `6505`, loopback only.
+- Method names mirror tool names without the `godot_` prefix
+  (`scene.get_tree`).
+- Runtime (the running game) connects to the same bridge on a second channel
+  and identifies itself with `{"role":"runtime"}` on connect.
+- Binary payloads (screenshots) are base64 PNG in the JSON result. Keep them
+  small by default (max 1280 px on the long edge unless asked).
+
+## Dev loop
+
+Filled in as pieces land. Target shape:
+
+```bash
+# start the MCP server in dev mode (watches server/src)
+npm --prefix server run dev
+```
+
+```bash
+# open the sandbox project in the editor with the addon enabled
+/Applications/Godot.app/Contents/MacOS/Godot --path sandbox --editor
+```
+
+```bash
+# register the server with Claude Code (one time)
+claude mcp add godot -- node server/dist/index.js
+```
