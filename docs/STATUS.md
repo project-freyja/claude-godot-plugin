@@ -6,13 +6,19 @@ Read this first. Update it at the end of every session.
 
 ## Where we are
 
-Phase 0, Foundation. Repo and docs exist. No code yet.
+Phase 0, Foundation, nearly complete. The full chain works end to end:
+MCP client over stdio to `server/`, WebSocket to the editor addon, `godot_ping`
+answers with the live Godot version. Verified against a headless editor with
+`server/scripts/smoke.mjs`. Not yet verified from a real Claude Code session.
 
-## Done this session
+## Done
 
-- Repo initialized at `~/Projects/github/claude-godot-plugin` on `main`
-- Layout: `addons/claude_bridge/`, `server/`, `sandbox/`, `docs/`
-- Wrote `README.md`, `CLAUDE.md`, and all `docs/*`
+- Repo, layout, docs
+- `sandbox/`: minimal Godot 4.7 project, one scene, one script, addon symlink
+- `server/`: TypeScript MCP server, `BridgeClient` with token handshake,
+  reconnect and timeouts, `godot_ping` tool, smoke test script
+- `addons/claude_bridge/`: EditorPlugin, loopback WebSocket server, JSON-RPC
+  dispatcher, `session.hello` and `system.ping`, token file, ring-buffer log
 
 ## In progress
 
@@ -20,21 +26,21 @@ Nothing.
 
 ## Next up
 
-1. Sandbox Godot project (minimal scene + script) so the addon has a host
-2. Server scaffold with a `godot_ping` tool
-3. Addon scaffold: `plugin.cfg`, bridge starts, answers `ping`
-4. Wire them: `claude mcp add godot ...` and confirm round trip
+1. Register with Claude Code and ping from a real session
+   (`claude mcp add` command in `docs/CONVENTIONS.md`)
+2. Phase 1: read-only tools. Start with `godot_project_get_info` and
+   `godot_scene_get_tree`, which need the `Codec` helper for Variants
+3. Forward `ClaudeBridgeLog` lines to the server as JSON-RPC notifications
 
 ## Open questions
 
-- License for the repo (MIT is the default suggestion; none chosen yet)
-- Whether the game repo should live beside this one or inside `sandbox/`
-  grows into it. Current plan: separate repo, sandbox stays throwaway.
-- Godot editor setting UI for port and token, or config file only
+- License (MIT suggested, none chosen)
+- Game repo location: separate repo is the plan, sandbox stays throwaway
+- Port and token configurable from the editor UI, or config only
 
 ## Environment notes
 
 - Godot 4.7.stable at `/Applications/Godot.app`
 - Node v23.9.0, npm 11.5.2
-- The home directory is itself a git repo. This project is its own nested
-  repo, which is fine, but `git status` from `~` will show it as untracked.
+- Home directory is itself a git repo; this is a nested repo inside it
+- Shell profile prints `[MC] Loading theme: default` on every command; ignore it

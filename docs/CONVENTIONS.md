@@ -68,7 +68,7 @@ Examples: `godot_scene_get_tree`, `godot_node_set_property`,
 
 ## Dev loop
 
-Filled in as pieces land. Target shape:
+All from the repo root.
 
 ```bash
 # start the MCP server in dev mode (watches server/src)
@@ -81,6 +81,25 @@ npm --prefix server run dev
 ```
 
 ```bash
-# register the server with Claude Code (one time)
-claude mcp add godot -- node server/dist/index.js
+# build the server (dist/ is what Claude Code runs)
+npm --prefix server run build
 ```
+
+```bash
+# headless editor, for testing without a window
+/Applications/Godot.app/Contents/MacOS/Godot --headless --editor --path sandbox
+```
+
+```bash
+# smoke test: real MCP client over stdio, calls godot_ping (editor must be open)
+node server/scripts/smoke.mjs sandbox
+```
+
+```bash
+# register the server with Claude Code (one time, absolute paths)
+claude mcp add godot -- node "$PWD/server/dist/index.js" --project "$PWD/sandbox"
+```
+
+The addon is symlinked into `sandbox/addons/claude_bridge`, so edits to
+`addons/claude_bridge/` are live in the sandbox. Restart the editor (or
+disable and re-enable the plugin) to reload `@tool` scripts.

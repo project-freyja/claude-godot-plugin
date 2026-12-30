@@ -68,3 +68,33 @@ target if exposed.
 
 **Decision.** 6505, configurable in the addon's editor settings and via
 `GODOT_BRIDGE_PORT` on the server.
+
+## 007. 2026-12-30. Addon symlinked into the sandbox
+
+**Context.** Godot only loads addons from `res://addons/`. The addon source
+lives at the repo root so it can be copied into any project.
+
+**Decision.** `sandbox/addons/claude_bridge` is a relative symlink to
+`../../addons/claude_bridge`, committed to git.
+
+**Consequences.** One source of truth, live edits. Windows checkouts would need
+symlink support enabled in git; not a concern today.
+
+## 008. 2026-12-30. Session token lives in the project's `.godot/` folder
+
+**Context.** Decision 005 said `user://`, but that directory is per-project
+under `~/Library/Application Support` and the server would have to guess it.
+
+**Decision.** Supersedes 005's location. The editor writes the token to
+`res://.godot/claude_bridge/token`. The server takes the project path via
+`--project` or `GODOT_PROJECT_PATH` (default: cwd) and reads it from there.
+`.godot/` is already gitignored by Godot convention.
+
+**Consequences.** A killed editor leaves a stale token behind; the next start
+overwrites it, and a stale token never authenticates anything.
+
+## 009. 2026-12-30. Server dependencies
+
+`@modelcontextprotocol/sdk` (reference MCP implementation), `ws` (WebSocket
+client), `zod` (tool input schemas). Dev: `typescript`, `tsx`, `@types/node`,
+`@types/ws`. Nothing else without a new entry here.

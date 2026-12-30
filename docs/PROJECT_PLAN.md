@@ -7,9 +7,11 @@ in the sandbox project. Dates are rough targets, not promises.
 
 - [x] Repo, layout, `.gitignore`
 - [x] `CLAUDE.md`, conventions, architecture, tool spec, decision log, status
-- [ ] Sandbox Godot project with one scene and one script
-- [ ] Server scaffold: `package.json`, tsconfig, MCP SDK, one `ping` tool
-- [ ] Addon scaffold: `plugin.cfg`, `EditorPlugin` that logs "bridge ready"
+- [x] Sandbox Godot project with one scene and one script
+- [x] Server scaffold: `package.json`, tsconfig, MCP SDK, one `ping` tool
+- [x] Addon scaffold: `plugin.cfg`, `EditorPlugin`, WebSocket bridge, `ping`
+- [x] Smoke test: MCP client to editor round trip (`server/scripts/smoke.mjs`)
+- [ ] Register with Claude Code (`claude mcp add`) and ping from a real session
 
 Done when: `claude mcp add` registers the server and `godot_ping` returns the
 Godot version string from the live editor.

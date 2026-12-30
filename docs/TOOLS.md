@@ -21,6 +21,12 @@ All tools return `{ ok: true, ...result }` or
 
 ## Tools
 
+### system
+
+| Tool | Status | Purpose |
+| --- | --- | --- |
+| `godot_ping` | done | Round trip to the editor. Returns Godot version, project name and path, bridge uptime. |
+
 ### project
 
 | Tool | Status | Purpose |
