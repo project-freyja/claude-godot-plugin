@@ -11,7 +11,8 @@ in the sandbox project. Dates are rough targets, not promises.
 - [x] Server scaffold: `package.json`, tsconfig, MCP SDK, one `ping` tool
 - [x] Addon scaffold: `plugin.cfg`, `EditorPlugin`, WebSocket bridge, `ping`
 - [x] Smoke test: MCP client to editor round trip (`server/scripts/smoke.mjs`)
-- [ ] Register with Claude Code (`claude mcp add`) and ping from a real session
+- [x] Register with Claude Code (project `.mcp.json`, listed as pending approval)
+- [ ] Approve the server in a fresh session and call `godot_ping` with the editor open
 
 Done when: `claude mcp add` registers the server and `godot_ping` returns the
 Godot version string from the live editor.

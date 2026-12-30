@@ -9,7 +9,10 @@ Read this first. Update it at the end of every session.
 Phase 0, Foundation, nearly complete. The full chain works end to end:
 MCP client over stdio to `server/`, WebSocket to the editor addon, `godot_ping`
 answers with the live Godot version. Verified against a headless editor with
-`server/scripts/smoke.mjs`. Not yet verified from a real Claude Code session.
+`server/scripts/smoke.mjs`. `.mcp.json` registers the server with Claude Code
+and `claude mcp list` sees it. The one unverified step is calling `godot_ping`
+from an interactive Claude Code session, which needs the user to approve the
+project server once.
 
 ## Done
 
@@ -26,8 +29,9 @@ Nothing.
 
 ## Next up
 
-1. Register with Claude Code and ping from a real session
-   (`claude mcp add` command in `docs/CONVENTIONS.md`)
+1. User: open a Code session in this folder, approve the `godot` MCP server
+   when asked, open `sandbox/` in the Godot editor, ask Claude to call
+   `godot_ping`
 2. Phase 1: read-only tools. Start with `godot_project_get_info` and
    `godot_scene_get_tree`, which need the `Codec` helper for Variants
 3. Forward `ClaudeBridgeLog` lines to the server as JSON-RPC notifications
@@ -44,3 +48,4 @@ Nothing.
 - Node v23.9.0, npm 11.5.2
 - Home directory is itself a git repo; this is a nested repo inside it
 - Shell profile prints `[MC] Loading theme: default` on every command; ignore it
+- No standalone `claude` CLI. Bundled binary path is in `docs/CONVENTIONS.md`

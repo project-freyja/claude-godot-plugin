@@ -95,10 +95,23 @@ npm --prefix server run build
 node server/scripts/smoke.mjs sandbox
 ```
 
+Registration with Claude Code is the committed `.mcp.json` at the repo root
+(project scope). Claude Code reads it when a session opens in this folder and
+asks you to approve the `godot` server once. Paths in it are relative to the
+repo root, which is the working directory Claude Code gives the server.
+
 ```bash
-# register the server with Claude Code (one time, absolute paths)
-claude mcp add godot -- node "$PWD/server/dist/index.js" --project "$PWD/sandbox"
+# see what Claude Code thinks of the registered server
+"/Users/kevindavis/Library/Application Support/Claude/claude-code/2.1.358/2e91923ba1d1/claude.app/Contents/MacOS/claude" mcp list
 ```
+
+There is no standalone `claude` CLI on this machine; the desktop app bundles
+one at the path above (version folder changes with app updates). A headless
+`claude -p` run started from inside a Code session cannot use the app's
+sign-in, so test the round trip from an interactive session, not a script.
+
+For the real game project later, copy `.mcp.json` into that repo and point
+`--project` at `.` and `server/dist/index.js` at this repo by absolute path.
 
 The addon is symlinked into `sandbox/addons/claude_bridge`, so edits to
 `addons/claude_bridge/` are live in the sandbox. Restart the editor (or

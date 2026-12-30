@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "godot": {
+      "command": "node",
+      "args": ["server/dist/index.js", "--project", "sandbox"]
+    }
+  }
+}
