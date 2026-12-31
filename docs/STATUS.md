@@ -37,6 +37,9 @@ test: a scene whose script crashes in `_ready` is launched, the script
 error comes back with its line and backtrace, `godot_script_write` fixes
 it as one undo step, the relaunch is clean, the live tree shows the
 node, and a 320x180 PNG of the window comes back (2026-12-31).
+`godot_run_get_output` can wait for new output, an error block or exit,
+and the server sends runtime errors and the exit as MCP log
+notifications (decision 023). Phase 3 is complete.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -114,17 +117,17 @@ integration suite and confirm from a fresh session.
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
 undo and redo, every node tool, scene create, instantiate and close,
 select_nodes, the four run tools, the live game tree and node tools, and
-screenshots through the runtime autoload. Phase 3's exit test passes;
-streaming runtime errors as notifications is the one Phase 3 item left.
+screenshots through the runtime autoload, and a waiting output read with
+log notifications. Phases 1 to 3 are complete; Phase 4, Play it, is next.
 
 ## Next up
 
-1. Stream runtime errors and prints as MCP notifications instead of
-   polling `godot_run_get_output`, which finishes Phase 3
-2. Phase 4, Play it: `godot_game_send_input`, `godot_game_pause` and
-   `godot_game_step`, `godot_game_set_property`, `godot_game_call_method`
-3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
-4. Consider a short connect retry in `BridgeClient` so a ping during editor
+1. Phase 4, Play it: `godot_game_send_input`, `godot_game_pause` and
+   `godot_game_step`, `godot_game_set_property`, `godot_game_call_method`,
+   then its exit test: move the player, reach a trigger, report from
+   screenshots alone
+2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
+3. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

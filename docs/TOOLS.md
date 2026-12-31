@@ -121,7 +121,7 @@ All tools return `{ ok: true, ...result }` or
 | --- | --- | --- |
 | `godot_run_start` | done | Launch the project or one scene as a child process of the server. Params: `scene`, `headless`, `args`. See details below. |
 | `godot_run_stop` | done | SIGTERM the running game, SIGKILL after a timeout. Params: `timeout_ms`. See details below. |
-| `godot_run_get_output` | done | Captured stdout and stderr, with Godot's errors parsed into blocks; tail or follow with a cursor. Params: `after`, `count`, `stream`. See details below. |
+| `godot_run_get_output` | done | Captured stdout and stderr, with Godot's errors parsed into blocks; tail, follow with a cursor, or wait for output, an error or exit. Params: `after`, `count`, `stream`, `wait_ms`, `wait_for`. See details below. |
 | `godot_run_status` | done | Running or not, pid, scene, command, uptime, exit code, counts. See details below. |
 
 ### game (answered inside the running game)
@@ -368,6 +368,8 @@ that last run until the next start.
 | `after` | int | omitted | Only lines with `seq` greater than this; omit for the tail. |
 | `count` | int, 1..1000 | 100 | Most lines to return. |
 | `stream` | `stdout`, `stderr`, `all` | `all` | Filter. |
+| `wait_ms` | int, 0..60000 | 0 | Block up to this long for what `wait_for` names. 0 answers at once. |
+| `wait_for` | `any`, `error`, `exit` | `any` | A new line after the cursor (or after what exists now, without `after`), a complete error block in the range this call returns, or the game's exit. |
 
 Returns `lines` (`{seq, stream, text, t_ms}`, `t_ms` since the start),
 `errors`, `next` (pass as `after` to continue), `total` (lines captured
@@ -378,7 +380,18 @@ last 2000) and `more`. `errors` groups stderr into Godot's blocks:
 `user_warning` or `shader_error`, `at` comes from the indented `at:` line
 and `detail` holds the rest of the block, such as the GDScript backtrace.
 They are parsed from the whole buffer without `after`, and from the lines
-after the cursor with it.
+after the cursor with it. With `wait_ms` the answer also carries
+`waited_ms` and `timed_out`; a game that has exited answers at once.
+One waiting call replaces a polling loop: `wait_for: "error"` after a
+launch returns the first error block as soon as its last line is in,
+`wait_for: "exit"` returns when the process ends.
+
+The server also sends MCP logging notifications (`notifications/message`,
+logger `godot_run`) as the game runs: one per error block, level `error`
+(or `warning` for warning kinds) with the block as `data`, and one at
+exit, level `info`, with `exit_code`, `signal` and `errors_total`. What a
+client shows of them is its own choice (decision 023); the output tool is
+the reliable path.
 
 
 ### `godot_game_get_tree`

@@ -74,3 +74,27 @@ describe("OutputBuffer", () => {
     assert.deepEqual(b.tail(2).map((l) => l.text), ["d", "e"]);
   });
 });
+
+describe("OutputBuffer.waitForChange", () => {
+  test("resolves true when a line arrives and false on timeout", async () => {
+    const b = new OutputBuffer();
+    const waiting = b.waitForChange(2000);
+    b.push("stdout", "hello\n", 1);
+    assert.equal(await waiting, true);
+    const t0 = Date.now();
+    assert.equal(await b.waitForChange(30), false);
+    assert.ok(Date.now() - t0 >= 25, "waited for the timeout");
+    assert.equal(await Promise.race([b.waitForChange(1000), (b.wake(), Promise.resolve("woken"))]).then(() => "ok"), "ok");
+  });
+
+  test("a partial line does not wake a waiter until it completes", async () => {
+    const b = new OutputBuffer();
+    let woken = false;
+    const waiting = b.waitForChange(500).then((v) => (woken = v));
+    b.push("stderr", "no newline yet", 1);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(woken, false);
+    b.push("stderr", "\n", 2);
+    assert.equal(await waiting, true);
+  });
+});

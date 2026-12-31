@@ -39,8 +39,19 @@ async function main(): Promise<void> {
       return null;
     }
   });
-  const server = new McpServer({ name: "claude-godot-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "claude-godot-mcp", version: "0.1.0" }, { capabilities: { logging: {} } });
   registerAllTools(server, bridge, lsp, runner);
+  // Runtime errors and the game's exit go out as MCP log notifications as
+  // they happen; what the client shows of them is its choice (decision 023).
+  runner.onEvent((event) => {
+    const message =
+      event.type === "error"
+        ? { level: event.error.kind.includes("warning") ? ("warning" as const) : ("error" as const), logger: "godot_run", data: event.error }
+        : { level: "info" as const, logger: "godot_run", data: { event: "exit", exit_code: event.exit_code, signal: event.signal, errors_total: event.errors_total } };
+    server.server.sendLoggingMessage(message).catch((err: unknown) => {
+      log.warn(`log notification failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

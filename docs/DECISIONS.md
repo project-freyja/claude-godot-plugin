@@ -390,3 +390,25 @@ pixels, which the default keeps modest, and `max_width` trims it further
 for a quick look. Headless games cannot render, so the integration test
 for this tool opens a game window for a few seconds; machines without a
 display skip it with `GODOT_MCP_NO_WINDOW=1`.
+
+## 023. 2026-12-31. Live game output: a waiting read, plus MCP log notifications
+
+**Context.** Phase 3 wanted runtime errors and prints streamed rather
+than polled. MCP has no channel that puts text in front of the model
+unasked; a server can send `notifications/message` log entries, and each
+client decides whether a model ever sees them. Claude Code keeps them in
+its logs.
+
+**Decision.** Two things. `godot_run_get_output` takes `wait_ms` and
+`wait_for` and blocks inside the server until a new line, a complete
+error block or the game's exit, so one call replaces a polling loop and
+the answer arrives the moment the event does. Separately, the server
+declares the logging capability and sends one log notification per error
+block and one at exit, for clients that surface them. No custom
+notification method: nothing standard would deliver it.
+
+**Consequences.** A long wait holds one MCP request open; the cap is
+60 s and the game's exit ends it early. An error block is reported only
+once its last line has had 60 ms to arrive, since Godot prints the
+header, the `at:` line and the backtrace as separate writes. The
+notifications cost nothing when ignored.

@@ -78,8 +78,31 @@ export class OutputBuffer {
   private readonly lines: OutputLine[] = [];
   private nextSeq = 1;
   private partial: Record<"stdout" | "stderr", string> = { stdout: "", stderr: "" };
+  private waiters: Array<() => void> = [];
 
   constructor(private readonly capacity = 2000) {}
+
+  /** Resolves true when a line is added, or false after timeoutMs. */
+  waitForChange(timeoutMs: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w !== wake);
+        resolve(false);
+      }, timeoutMs);
+      const wake = (): void => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      this.waiters.push(wake);
+    });
+  }
+
+  /** Wakes every waiter without adding a line, as when the game exits. */
+  wake(): void {
+    const waiters = this.waiters;
+    this.waiters = [];
+    for (const w of waiters) w();
+  }
 
   /** Appends a chunk, splitting it into lines; a trailing partial line waits for more. */
   push(stream: "stdout" | "stderr", chunk: string, t_ms: number): void {
@@ -102,6 +125,7 @@ export class OutputBuffer {
   private add(stream: "stdout" | "stderr", text: string, t_ms: number): void {
     this.lines.push({ seq: this.nextSeq++, stream, text, t_ms });
     if (this.lines.length > this.capacity) this.lines.shift();
+    this.wake();
   }
 
   /** Total lines ever captured; `seq` of the newest line. */
@@ -152,6 +176,15 @@ export interface RunStatus {
 
 const SCENE_EXTENSIONS = [".tscn", ".scn"];
 
+/** What the runner reports as it happens, for MCP log notifications. */
+export type RunEvent =
+  | { readonly type: "error"; readonly error: GodotError }
+  | { readonly type: "exit"; readonly exit_code: number | null; readonly signal: string | null; readonly errors_total: number };
+export type RunEventHandler = (event: RunEvent) => void;
+
+/** Lines of stderr that end an error block only once a later line arrives, so emit after a pause. */
+const ERROR_SETTLE_MS = 60;
+
 /**
  * Launches the project as a child process of the server and keeps its
  * output. One run at a time: a second start while one runs is refused.
@@ -176,8 +209,44 @@ export class GameRunner {
   constructor(
     private readonly config: Config,
     private readonly resolveBinary: () => Promise<string | ToolError>,
-    private readonly runtimeConnected: () => Promise<boolean | null> = async () => null,
+      private readonly runtimeConnected: () => Promise<boolean | null> = async () => null,
   ) {}
+
+  private listeners: RunEventHandler[] = [];
+  private lastEmittedErrorSeq = 0;
+  private errorTimer: NodeJS.Timeout | null = null;
+
+  onEvent(handler: RunEventHandler): void {
+    this.listeners.push(handler);
+  }
+
+  private emit(event: RunEvent): void {
+    for (const l of this.listeners) {
+      try {
+        l(event);
+      } catch (err) {
+        log.warn(`run event handler failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  /** Emits every parsed error block not yet reported. */
+  private emitNewErrors(): void {
+    for (const error of parseGodotErrors(this.buffer.all())) {
+      if (error.seq > this.lastEmittedErrorSeq) {
+        this.lastEmittedErrorSeq = error.seq;
+        this.emit({ type: "error", error });
+      }
+    }
+  }
+
+  private scheduleErrorScan(): void {
+    if (this.errorTimer) clearTimeout(this.errorTimer);
+    this.errorTimer = setTimeout(() => {
+      this.errorTimer = null;
+      this.emitNewErrors();
+    }, ERROR_SETTLE_MS);
+  }
 
   get running(): boolean {
     return this.child !== null && this.child.exitCode === null && this.child.signalCode === null;
@@ -217,6 +286,7 @@ export class GameRunner {
     args.push("--", `--claude-bridge-port=${this.config.bridgePort}`);
 
     this.buffer = new OutputBuffer();
+    this.lastEmittedErrorSeq = 0;
     this.scene = scene;
     this.command = [binary, ...args];
     this.exitCode = null;
@@ -227,7 +297,10 @@ export class GameRunner {
     this.child = child;
     const buffer = this.buffer;
     child.stdout?.on("data", (d: Buffer) => buffer.push("stdout", d.toString(), Date.now() - started));
-    child.stderr?.on("data", (d: Buffer) => buffer.push("stderr", d.toString(), Date.now() - started));
+    child.stderr?.on("data", (d: Buffer) => {
+      buffer.push("stderr", d.toString(), Date.now() - started);
+      this.scheduleErrorScan();
+    });
     this.exited = new Promise<void>((resolve) => {
       child.once("error", (err: Error) => {
         buffer.push("stderr", `[godot-mcp] failed to start ${binary}: ${err.message}\n`, Date.now() - started);
@@ -237,6 +310,11 @@ export class GameRunner {
         this.exitCode = code;
         this.signal = sig;
         log.info(`game exited: code ${code}, signal ${sig}`);
+        if (this.errorTimer) clearTimeout(this.errorTimer);
+        this.errorTimer = null;
+        this.emitNewErrors();
+        this.emit({ type: "exit", exit_code: code, signal: sig, errors_total: parseGodotErrors(buffer.all()).length });
+        buffer.wake();
         resolve();
       });
     });
@@ -305,14 +383,47 @@ export class GameRunner {
     return { ...status };
   }
 
-  output(options: { after?: number | undefined; count?: number | undefined; stream?: "stdout" | "stderr" | "all" | undefined }): Record<string, unknown> {
+  async output(options: {
+    after?: number | undefined;
+    count?: number | undefined;
+    stream?: "stdout" | "stderr" | "all" | undefined;
+    wait_ms?: number | undefined;
+    wait_for?: "any" | "error" | "exit" | undefined;
+  }): Promise<Record<string, unknown>> {
+    const waitMs = options.wait_ms ?? 0;
+    const waitFor = options.wait_for ?? "any";
+    // "any" without a cursor waits for output newer than what exists now;
+    // "error" looks at the range this call returns, so an error that is
+    // already there answers at once.
+    const baseline = options.after ?? this.buffer.total;
+    const errorFrom = options.after ?? 0;
+    const satisfied = (): boolean => {
+      if (waitFor === "exit") return !this.running;
+      if (waitFor === "error") return parseGodotErrors(this.buffer.after(errorFrom)).length > 0;
+      return this.buffer.total > baseline;
+    };
+    const startedWaiting = Date.now();
+    let timedOut = false;
+    if (waitMs > 0) {
+      const deadline = startedWaiting + waitMs;
+      while (!satisfied()) {
+        if (!this.running) break;
+        const left = deadline - Date.now();
+        if (left <= 0) {
+          timedOut = true;
+          break;
+        }
+        // An error block ends only when its last line has arrived; give it a moment.
+        if (await this.buffer.waitForChange(left)) await new Promise((r) => setTimeout(r, ERROR_SETTLE_MS));
+      }
+    }
     const count = options.count ?? 100;
     let lines = options.after === undefined ? this.buffer.tail(count) : this.buffer.after(options.after).slice(0, count);
     const stream = options.stream ?? "all";
     if (stream !== "all") lines = lines.filter((l) => l.stream === stream);
     const errors = parseGodotErrors(options.after === undefined ? this.buffer.all() : this.buffer.after(options.after));
     const last = lines[lines.length - 1]?.seq ?? options.after ?? this.buffer.total;
-    return {
+    const result: Record<string, unknown> = {
       running: this.running,
       exit_code: this.exitCode,
       lines,
@@ -322,6 +433,11 @@ export class GameRunner {
       dropped: options.after !== undefined && this.buffer.oldest > options.after + 1 ? this.buffer.oldest - options.after - 1 : 0,
       more: this.buffer.total > last,
     };
+    if (waitMs > 0) {
+      result["waited_ms"] = Date.now() - startedWaiting;
+      result["timed_out"] = timedOut;
+    }
+    return result;
   }
 
   /** Kills the game when the server goes away, so no orphan keeps the port. */

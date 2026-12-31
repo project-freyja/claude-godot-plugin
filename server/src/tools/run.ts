@@ -62,15 +62,23 @@ export function registerRunTools(server: McpServer, runner: GameRunner): void {
       description:
         "Captured stdout and stderr of the current or last run. Without after: the last count " +
         "lines. With after (the next value from a previous call): only newer lines, so a loop " +
-        "can follow the game. errors groups Godot's stderr into blocks with kind, message and the " +
-        "at location (file, line, func), parsed from the same range. Returns lines " +
-        "[{seq, stream, text, t_ms}], errors, next, total, dropped and more.",
+        "can follow the game. With wait_ms the call blocks until there is something new " +
+        "(wait_for any), an error block (error) or the game has exited (exit), or the time is " +
+        "up: one waiting call instead of polling. errors groups Godot's stderr into blocks with " +
+        "kind, message and the at location (file, line, func), parsed from the same range. " +
+        "Returns lines [{seq, stream, text, t_ms}], errors, next, total, dropped, more and, " +
+        "when waiting, waited_ms and timed_out.",
       inputSchema: {
         after: z.number().int().min(0).optional().describe("Return only lines with seq greater than this. Omit for the tail."),
         count: z.number().int().min(1).max(1000).optional().describe("Most lines to return. Default 100."),
         stream: z.enum(["stdout", "stderr", "all"]).optional().describe("Filter by stream. Default all."),
+        wait_ms: z.number().int().min(0).max(60_000).optional().describe("Block up to this long for what wait_for names. Default 0: answer at once."),
+        wait_for: z
+          .enum(["any", "error", "exit"])
+          .optional()
+          .describe("What to wait for: any new line after the cursor, an error block, or the game's exit. Default any."),
       },
     },
-    (params) => wrap(runner.output(params)),
+    async (params) => wrap(await runner.output(params)),
   );
 }

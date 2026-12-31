@@ -803,7 +803,10 @@ describe("run tools", () => {
 
     const started = expectOk(await callTool(client, "godot_run_start", { scene: "scenes/_claude_crash_test.tscn", headless: true }), "start");
     assert.equal(started["scene"], sceneRes);
-    const out = await waitForOutput((b) => asArray(b["errors"], "errors").length > 0);
+    // One waiting call instead of polling: returns as soon as an error block is complete.
+    const out = expectOk(await callTool(client, "godot_run_get_output", { count: 200, wait_ms: 15_000, wait_for: "error" }), "wait for error");
+    assert.equal(out["timed_out"], false, JSON.stringify(out));
+    assert.equal(typeof out["waited_ms"], "number");
     const errors = asArray(out["errors"], "errors").map((e) => asRecord(e, "e"));
     assert.equal(errors.length, 1, JSON.stringify(out));
     const error = errors[0]!;
@@ -817,8 +820,19 @@ describe("run tools", () => {
     const stderrOnly = expectOk(await callTool(client, "godot_run_get_output", { stream: "stderr" }), "stderr only");
     assert.ok(asArray(stderrOnly["lines"], "lines").every((l) => asRecord(l, "l")["stream"] === "stderr"), "filtered");
 
+    // Waiting for more output from a game that prints nothing more times out, with the cursor kept.
+    const quiet = expectOk(await callTool(client, "godot_run_get_output", { after: Number(out["next"]), wait_ms: 700 }), "quiet wait");
+    assert.equal(quiet["timed_out"], true);
+    assert.deepEqual(quiet["lines"], []);
+    assert.ok(Number(quiet["waited_ms"]) >= 650, `waited ${String(quiet["waited_ms"])} ms`);
+
+    const stopping = callTool(client, "godot_run_get_output", { after: Number(out["next"]), wait_ms: 10_000, wait_for: "exit" });
+    await new Promise((r) => setTimeout(r, 300));
     const stopped = expectOk(await callTool(client, "godot_run_stop", {}), "stop");
     assert.equal(stopped["errors_total"], 1);
+    const exited = expectOk(await stopping, "wait for exit");
+    assert.equal(exited["running"], false, "the waiting call returned once the game exited");
+    assert.equal(exited["timed_out"], false);
     expectOk(await callTool(client, "godot_scene_close", {}), "close the crash scene");
   });
 
