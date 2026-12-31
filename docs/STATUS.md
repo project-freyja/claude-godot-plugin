@@ -6,11 +6,14 @@ Read this first. Update it at the end of every session.
 
 ## Where we are
 
-Phase 1, See the project, in progress. First three read-only tools work
-against the sandbox: `godot_project_get_info`, `godot_scene_list_open` and
-`godot_scene_get_tree` (with `root`, `depth`, `include_properties`). The
-`Codec` helper (`addons/claude_bridge/codec.gd`) tags non-JSON Variants and
-decodes them back. Application error codes now reach Claude as the string
+Phase 1, See the project, in progress. Four read-only tools work against
+the sandbox: `godot_project_get_info`, `godot_scene_list_open`,
+`godot_scene_get_tree` (with `root`, `depth`, `include_properties`) and
+`godot_node_get_properties` (full inspector view of one node, with defaults
+and hints). Property reading lives in one shared `property_reader.gd`;
+`edited_scene.gd` resolves scene-relative paths. The `Codec` helper
+(`addons/claude_bridge/codec.gd`) tags non-JSON Variants and decodes them
+back. Application error codes now reach Claude as the string
 codes in `docs/TOOLS.md` instead of a generic `GODOT_ERROR`. All verified
 with `server/scripts/smoke.mjs`, which now exercises every read tool and one
 expected `NOT_FOUND`.
@@ -37,26 +40,23 @@ session's own `mcp__godot__*` tools until it restarts. Test new tools with
   dispatcher with application error codes, `session.hello`, `system.ping`,
   token file, ring-buffer log, `codec.gd`
 - Tools: `godot_ping`, `godot_project_get_info`, `godot_scene_list_open`,
-  `godot_scene_get_tree` (2026-12-31)
+  `godot_scene_get_tree`, `godot_node_get_properties` (2026-12-31)
 
 ## In progress
 
 Phase 1 read-only tools. Remaining from the plan: `godot_project_list_files`,
-`godot_node_get_properties`, `godot_script_read`, `godot_script_search`,
-`godot_script_get_errors`, `godot_editor_get_log`.
+`godot_script_read`, `godot_script_search`, `godot_script_get_errors`,
+`godot_editor_get_log`.
 
 ## Next up
 
-1. Confirm the three new tools from a fresh Claude Code session (the
+1. Confirm the four new tools from a fresh Claude Code session (the
    current session's MCP server predates them)
-2. `godot_node_get_properties`: full property list with types, hints and
-   defaults, built on the same `_modified_properties` logic in
-   `scene_handler.gd`
-3. `godot_script_read` and `godot_project_list_files`, which need the
+2. `godot_script_read` and `godot_project_list_files`, which need the
    `INVALID_PATH` guard for paths outside `res://`
-4. `godot_editor_get_log` from `ClaudeBridgeLog.recent()`, then forward log
+3. `godot_editor_get_log` from `ClaudeBridgeLog.recent()`, then forward log
    lines as JSON-RPC notifications
-5. Consider a short connect retry in `BridgeClient` so a ping during editor
+4. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

@@ -29,6 +29,8 @@ const calls = [
   ["godot_scene_list_open", {}],
   ["godot_scene_get_tree", { include_properties: true }],
   ["godot_scene_get_tree", { root: "Player", depth: 0 }],
+  ["godot_node_get_properties", { path: "Player", only_modified: true }],
+  ["godot_node_get_properties", { path: "." }],
   ["godot_scene_get_tree", { root: "DoesNotExist" }],
 ];
 

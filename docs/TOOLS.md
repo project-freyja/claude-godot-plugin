@@ -75,7 +75,7 @@ All tools return `{ ok: true, ...result }` or
 | `godot_node_create` | planned | Add a node of a type under a parent, with name and optional properties. |
 | `godot_node_delete` | planned | Remove a node and its children. Destructive. |
 | `godot_node_move` | planned | Reparent or reorder a node. |
-| `godot_node_get_properties` | planned | All exported and editor-visible properties with current values and types. |
+| `godot_node_get_properties` | done | All editor-visible properties of one node with type, value, default and inspector hints. Params: `path`, `only_modified`. See details below. |
 | `godot_node_set_property` | planned | Set one or more properties. Validates type before applying. |
 | `godot_node_attach_script` | planned | Attach an existing or new script. |
 | `godot_node_connect_signal` | planned | Connect a signal to a method on a target node. |
@@ -170,9 +170,36 @@ are not listed), `children` (array of entries) or `child_count` (when
 the class or script default, which is what the `.tscn` stores. Values are
 tagged Variants. The entry is omitted when nothing differs. Node bookkeeping
 fields (`name`, `owner`, `script`, `process_*`, `editor_description`) are
-excluded. Use `godot_node_get_properties` (planned) for the full set.
+excluded. Use `godot_node_get_properties` for the full set.
 
 Errors: `NOT_FOUND` when no scene is open or `root` does not resolve.
+
+### `godot_node_get_properties`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | NodePath relative to the scene root. `"."` is the root. |
+| `only_modified` | bool | false | Return only properties whose value differs from the default. |
+
+Returns `path`, `name`, `type`, `script` (when attached) and `properties`,
+an array in inspector order. Each entry:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Property name as used by `get`/`set`. |
+| `type` | Variant type name (`int`, `Vector2`, ...), the object class for object properties, or `Resource` for resource slots (allowed classes are in `hint_string`). |
+| `category` | Class or script path that declares it, as the inspector groups them. |
+| `source` | `class` for built-in properties, `script` for exported script variables. |
+| `value` | Current value, tagged Variant. |
+| `modified` | `true` when `value` differs from the class or script default. |
+| `default` | The default, only present when `modified` is `true`. |
+| `hint`, `hint_string` | Inspector hint when set: `range` with `"min,max,step"`, `enum` with the option names, `resource_type`, `file`, `layers_2d_render`, ... Unknown hints are `hint_<n>`. |
+
+Same exclusions as `godot_scene_get_tree` properties. Both tools share one
+reader (`addons/claude_bridge/property_reader.gd`), so `modified` means the
+same thing in each.
+
+Errors: `NOT_FOUND` when no scene is open or `path` does not resolve.
 
 ## Destructive tools
 
