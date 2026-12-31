@@ -132,7 +132,10 @@ editor reports over the bridge.
 `GODOT_MCP_DEBUG_LSP=1` makes the server log every language-server frame
 to stderr and makes the integration helper show the server's stderr.
 `GODOT_MCP_TRACE=1` makes the integration helper print each tool call as it
-is made, which finds the call a hung run is stuck on.
+is made, which finds the call a hung run is stuck on. The Phase 3 exit
+test opens a game window for a few seconds, since screenshots need
+rendering; `GODOT_MCP_NO_WINDOW=1` skips it, as a Linux machine without
+`DISPLAY` does on its own.
 
 Give every `assert.ok` a message. Without one, Node re-reads the test
 source to print the failed expression, and under `tsx` that lookup never

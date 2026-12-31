@@ -9,8 +9,15 @@ var client_name: String = ""
 var opened_at_ms: int = 0
 
 
+## Screenshots relayed from the game run to megabytes; the default 64 KiB
+## buffers would drop them. Set before the stream is accepted.
+const BUFFER_SIZE: int = 8 * 1024 * 1024
+
+
 func _init(incoming: StreamPeerTCP) -> void:
 	peer = WebSocketPeer.new()
+	peer.inbound_buffer_size = BUFFER_SIZE
+	peer.outbound_buffer_size = BUFFER_SIZE
 	peer.accept_stream(incoming)
 	opened_at_ms = Time.get_ticks_msec()
 

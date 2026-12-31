@@ -34,9 +34,11 @@ export function fail(code: ErrorCode, message: string, hint?: string): ToolError
 }
 
 /** Shape every tool handler returns to the MCP SDK. */
+export type McpContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
 export interface McpToolResponse {
   [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
+  content: McpContent[];
   isError?: boolean;
 }
 

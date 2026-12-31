@@ -132,7 +132,7 @@ All tools return `{ ok: true, ...result }` or
 | `godot_game_get_node` | done | Live properties of one node in the running game. Params: `path`, `only_modified`. See details below. |
 | `godot_game_set_property` | planned | Poke a live value for debugging. |
 | `godot_game_call_method` | planned | Call a method on a live node with args. |
-| `godot_game_capture_screenshot` | planned | Viewport PNG, base64, downscaled. |
+| `godot_game_capture_screenshot` | done | The root viewport as a downscaled PNG, returned as an MCP image block. Params: `max_width`. See details below. |
 | `godot_game_send_input` | planned | Key, mouse, or action press and release. |
 | `godot_game_pause` / `godot_game_step` | planned | Pause and advance N frames. |
 | `godot_game_eval` | planned | Run a GDScript expression in the runtime. Destructive. |
@@ -415,6 +415,24 @@ The live counterpart of `godot_node_get_properties`, same shape plus
 `name`, `type`, `category`, `source`, `value`, `modified`, `default`,
 `hint` and `hint_string`. Values are what the game holds now. Same
 errors as `godot_game_get_tree`.
+
+
+### `godot_game_capture_screenshot`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `max_width` | int, 16..3840 | 800 | Downscale (Lanczos) so the width is at most this; never upscaled. |
+
+Waits for the next drawn frame inside the game, reads the root viewport,
+downscales and encodes PNG. The MCP result has two blocks: a text block
+`{ok, format, width, height, original_width, original_height, bytes,
+frame}` and an image block (`image/png`, base64), so Claude sees the
+picture directly (decision 022). About 300 ms end to end; a 960x540 flat
+scene is a few kilobytes at 320 wide and under 10 KB at full size.
+
+Errors: `GODOT_ERROR` for a headless game, which renders nothing, so
+start it without `headless: true` when screenshots are wanted;
+`RUNTIME_DISCONNECTED` and `TIMEOUT` as for the other game tools.
 
 ### `godot_scene_list_open`
 

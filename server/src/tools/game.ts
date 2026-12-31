@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { BridgeClient } from "../bridge.js";
-import { forward } from "./forward.js";
+import { fail, toMcp, type McpToolResponse } from "../result.js";
+import { callBridge, forward } from "./forward.js";
 
 /**
  * Tools answered inside the running game. The editor relays each call to the
@@ -49,5 +50,34 @@ export function registerGameTools(server: McpServer, bridge: BridgeClient): void
       },
     },
     (params) => forward(bridge, "game.get_node", params),
+  );
+
+  server.registerTool(
+    "godot_game_capture_screenshot",
+    {
+      title: "Screenshot the running game",
+      description:
+        "Captures the running game's root viewport after the next drawn frame, downscaled to " +
+        "max_width, and returns it as a PNG image block plus a text block with width, height, " +
+        "original_width, original_height, bytes and frame. Needs a game started by " +
+        "godot_run_start without headless; a headless game renders nothing.",
+      inputSchema: {
+        max_width: z.number().int().min(16).max(3840).optional().describe("Downscale so the width is at most this. Default 800."),
+      },
+    },
+    async (params): Promise<McpToolResponse> => {
+      const call = await callBridge(bridge, "game.capture_screenshot", params);
+      if (!call.ok) return toMcp(call.error);
+      const { png_base64, ...meta } = call.result;
+      if (typeof png_base64 !== "string" || png_base64 === "") {
+        return toMcp(fail("GODOT_ERROR", "The game returned no image data"));
+      }
+      return {
+        content: [
+          { type: "text", text: JSON.stringify({ ok: true, ...meta }, null, 2) },
+          { type: "image", data: png_base64, mimeType: "image/png" },
+        ],
+      };
+    },
   );
 }

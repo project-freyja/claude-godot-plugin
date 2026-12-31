@@ -7,6 +7,8 @@ export type Json = Record<string, unknown>;
 export interface ToolCall {
   readonly isError: boolean;
   readonly body: Json;
+  /** Image blocks after the text block, for the screenshot tool. */
+  readonly images: Array<{ data: string; mimeType: string }>;
 }
 
 /** The built server over stdio, as Claude Code would run it. */
@@ -28,18 +30,20 @@ export async function startServer(): Promise<Client> {
   return client;
 }
 
-/** Calls a tool and parses the single JSON text block every tool returns. */
+/** Calls a tool and parses the JSON text block every tool returns first; image blocks may follow. */
 export async function callTool(client: Client, name: string, args: Json = {}): Promise<ToolCall> {
   // GODOT_MCP_TRACE=1 prints every call before it is made, to find a hang.
   if (process.env["GODOT_MCP_TRACE"] === "1") console.error(`>> ${name} ${JSON.stringify(args)}`);
   const res = await client.callTool({ name, arguments: args });
   if (process.env["GODOT_MCP_TRACE"] === "1") console.error(`<< ${name} ${res.isError === true ? "error" : "ok"}`);
-  const content = res.content as Array<{ type: string; text?: string }>;
+  const content = res.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
   const text = content[0]?.text;
-  if (content.length !== 1 || text === undefined) {
-    throw new Error(`${name}: expected one text block, got ${JSON.stringify(res.content)}`);
+  const rest = content.slice(1);
+  if (text === undefined || !rest.every((c) => c.type === "image")) {
+    throw new Error(`${name}: expected a text block then only images, got ${JSON.stringify(res.content).slice(0, 300)}`);
   }
-  return { isError: res.isError === true, body: JSON.parse(text) as Json };
+  const images = rest.map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" }));
+  return { isError: res.isError === true, body: JSON.parse(text) as Json, images };
 }
 
 export function isRecord(v: unknown): v is Json {

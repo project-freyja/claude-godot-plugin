@@ -9,12 +9,14 @@ const PropertyReader := preload("res://addons/claude_bridge/property_reader.gd")
 
 const DEFAULT_DEPTH: int = 10
 const MAX_DEPTH: int = 64
+const DEFAULT_MAX_WIDTH: int = 800
 
 
 func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("game.ping", _ping)
 	dispatcher.register("game.get_tree", _get_tree)
 	dispatcher.register("game.get_node", _get_node)
+	dispatcher.register("game.capture_screenshot", _capture_screenshot)
 
 
 static func tree() -> SceneTree:
@@ -137,3 +139,39 @@ static func node_to_dict(node: Node, root: Node, depth: int, include_properties:
 		children.append(node_to_dict(child, root, depth - 1, include_properties))
 	out["children"] = children
 	return out
+
+
+## The root viewport as a PNG, downscaled to max_width. A coroutine: it
+## waits for the next drawn frame so the image is what the player sees now.
+func _capture_screenshot(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	if DisplayServer.get_name() == "headless":
+		return Dispatcher.make_error(
+			Dispatcher.GODOT_ERROR, "A headless game renders nothing to capture",
+			"Start the game without headless: true to take screenshots.")
+	var max_width: int = int(params.get("max_width", DEFAULT_MAX_WIDTH))
+	if max_width < 16:
+		max_width = 16
+	var t: SceneTree = tree()
+	await RenderingServer.frame_post_draw
+	var texture: ViewportTexture = t.root.get_texture()
+	if texture == null:
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "The root viewport has no texture")
+	var image: Image = texture.get_image()
+	if image == null or image.is_empty():
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "The root viewport image is empty")
+	var original_width: int = image.get_width()
+	var original_height: int = image.get_height()
+	if original_width > max_width:
+		var height: int = maxi(1, int(round(float(original_height) * float(max_width) / float(original_width))))
+		image.resize(max_width, height, Image.INTERPOLATE_LANCZOS)
+	var png: PackedByteArray = image.save_png_to_buffer()
+	return {
+		"format": "png",
+		"width": image.get_width(),
+		"height": image.get_height(),
+		"original_width": original_width,
+		"original_height": original_height,
+		"bytes": png.size(),
+		"frame": Engine.get_process_frames(),
+		"png_base64": Marshalls.raw_to_base64(png),
+	}

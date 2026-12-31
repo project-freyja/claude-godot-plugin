@@ -39,6 +39,7 @@ const EXPECTED_TOOLS = [
   "godot_run_get_output",
   "godot_game_get_tree",
   "godot_game_get_node",
+  "godot_game_capture_screenshot",
 ];
 
 let editor: EditorHandle | null = null;
@@ -880,6 +881,108 @@ describe("game tools", () => {
     expectOk(await callTool(client, "godot_run_stop", {}), "stop");
     expectError(await callTool(client, "godot_game_get_tree", {}), "RUNTIME_DISCONNECTED", "gone with the game");
     assert.equal(expectOk(await callTool(client, "godot_run_status"), "status after")["runtime_connected"], false);
+  });
+});
+
+describe("phase 3 exit test: crash, read the trace, fix, relaunch, screenshot", () => {
+  // The Phase 3 "done when" from docs/PROJECT_PLAN.md: Claude launches the game, sees a
+  // runtime error with a stack trace, fixes the script, relaunches, and confirms the fix
+  // with a screenshot. Screenshots need a window, so this run is not headless.
+  const sceneRes = "res://scenes/_claude_phase3.tscn";
+  const sceneAbs = path.join(sandboxPath, "scenes", "_claude_phase3.tscn");
+  const scriptRes = "res://scripts/_claude_phase3.gd";
+  const scriptAbs = path.join(sandboxPath, "scripts", "_claude_phase3.gd");
+  const hasDisplay =
+    process.env["GODOT_MCP_NO_WINDOW"] !== "1" &&
+    (process.platform === "darwin" || process.platform === "win32" || process.env["DISPLAY"] !== undefined);
+
+  async function waitForOutput(done: (body: Json) => boolean): Promise<Json> {
+    const deadline = Date.now() + 15_000;
+    let body: Json = {};
+    while (Date.now() < deadline) {
+      body = expectOk(await callTool(client, "godot_run_get_output", { count: 200 }), "output");
+      if (done(body) || body["running"] === false) return body;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return body;
+  }
+
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+      const open = await callTool(client, "godot_scene_list_open");
+      if (asArray(open.body["scenes"] ?? [], "scenes").includes(sceneRes)) {
+        await callTool(client, "godot_scene_close", { path: sceneRes, discard_changes: true });
+      }
+      await callTool(client, "godot_scene_open", { path: "res://scenes/main.tscn" });
+    }
+    for (const f of [sceneAbs, scriptAbs, scriptAbs + ".uid"]) await rm(f, { force: true });
+  });
+
+  test("launch, read the error, fix the script, relaunch, screenshot", async (t) => {
+    if (!needsEditor(t)) return;
+    if (!hasDisplay) {
+      t.skip("a windowed game needs a display (GODOT_MCP_NO_WINDOW=1 or no DISPLAY)");
+      return;
+    }
+    // A scene with something to see and a script that crashes in _ready.
+    expectOk(await callTool(client, "godot_scene_create", { path: "scenes/_claude_phase3.tscn", root_type: "Node2D", root_name: "Arena" }), "create");
+    expectOk(await callTool(client, "godot_node_create", { type: "ColorRect", name: "Box", properties: { color: "e0a060", position: [380, 170], size: [200, 200] } }), "box");
+    const broken = 'extends Node2D\n\n\nfunc _ready() -> void:\n\tprint("arena: ready")\n\t$Box.modulate = Color(0.5, 1.0, 0.5)\n\t$Missing.visible = true\n';
+    const attached = expectOk(await callTool(client, "godot_node_attach_script", { path: ".", script: "scripts/_claude_phase3.gd", text: broken }), "attach");
+    assert.equal(asRecord(attached["diagnostics"], "d")["error_count"], 0, "a missing node is a runtime error, not a parse error");
+    expectOk(await callTool(client, "godot_scene_save", {}), "save");
+
+    // 1. Launch and read the error with its location and backtrace.
+    const first = expectOk(await callTool(client, "godot_run_start", { scene: "scenes/_claude_phase3.tscn" }), "first launch");
+    assert.equal(first["runtime_connected"], true, JSON.stringify(first));
+    const crashed = await waitForOutput((b) => asArray(b["errors"], "errors").some((e) => asRecord(e, "e")["kind"] === "script_error"));
+    const scriptErrors = asArray(crashed["errors"], "errors").map((e) => asRecord(e, "e")).filter((e) => e["kind"] === "script_error");
+    assert.equal(scriptErrors.length, 1, JSON.stringify(crashed));
+    const error = scriptErrors[0]!;
+    assert.deepEqual(error["at"], { func: "_ready", file: scriptRes, line: 7 }, "the error names the script and line");
+    assert.ok(asArray(error["detail"], "detail").some((d) => String(d).includes("_ready (" + scriptRes + ":7)")), "with a backtrace");
+    assert.ok(asArray(crashed["lines"], "lines").some((l) => asRecord(l, "l")["text"] === "arena: ready"), "the print before the crash arrived");
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop the broken run");
+
+    // 2. Fix the script, as one undo step with clean diagnostics.
+    const fixed = broken.replace("\t$Missing.visible = true\n", "");
+    const written = expectOk(await callTool(client, "godot_script_write", { path: "scripts/_claude_phase3.gd", text: fixed }), "fix");
+    assert.equal(asRecord(written["diagnostics"], "d")["error_count"], 0);
+
+    // 3. Relaunch and confirm: no errors, the box is in the live tree, and a screenshot.
+    const second = expectOk(await callTool(client, "godot_run_start", { scene: "scenes/_claude_phase3.tscn" }), "second launch");
+    assert.equal(second["runtime_connected"], true);
+    const clean = await waitForOutput((b) => asArray(b["lines"], "lines").some((l) => asRecord(l, "l")["text"] === "arena: ready"));
+    assert.deepEqual(clean["errors"], [], "no errors after the fix");
+    assert.equal(clean["running"], true);
+    const tree = expectOk(await callTool(client, "godot_game_get_tree", {}), "live tree");
+    assert.deepEqual(asArray(asRecord(tree["root"], "root")["children"], "children").map((c) => asRecord(c, "c")["name"]), ["Box"]);
+    const box = expectOk(await callTool(client, "godot_game_get_node", { path: "Box", only_modified: true }), "box live");
+    assert.ok(asArray(box["properties"], "p").some((p) => asRecord(p, "p")["name"] === "modulate"), "the script's change to modulate is live");
+
+    const shot = await callTool(client, "godot_game_capture_screenshot", { max_width: 320 });
+    const meta = expectOk(shot, "screenshot");
+    assert.equal(meta["width"], 320);
+    assert.equal(meta["height"], 180);
+    assert.deepEqual([meta["original_width"], meta["original_height"]], [960, 540]);
+    assert.equal(shot.images.length, 1, "one image block");
+    assert.equal(shot.images[0]?.mimeType, "image/png");
+    const png = Buffer.from(shot.images[0]?.data ?? "", "base64");
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "PNG signature");
+    assert.equal(png.readUInt32BE(16), 320, "IHDR width");
+    assert.equal(png.readUInt32BE(20), 180, "IHDR height");
+    assert.equal(meta["bytes"], png.length);
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+
+    // The fix is one editor undo step, like any other write.
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 1 }), "undo the fix");
+    assert.deepEqual(asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]), ["Claude: write _claude_phase3.gd"]);
+    assert.equal(await readFile(scriptAbs, "utf8"), broken);
+    expectOk(await callTool(client, "godot_editor_redo", { steps: 1 }), "redo the fix");
+    assert.equal(await readFile(scriptAbs, "utf8"), fixed);
+    expectOk(await callTool(client, "godot_scene_close", {}), "close");
   });
 });
 

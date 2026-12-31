@@ -370,3 +370,23 @@ relay adds a frame of latency, about 20 ms end to end in practice. The
 autoload line in `project.godot` ships with the project file; exports of
 it carry an inert node, and `must be compiled out` from decision 004 is
 met by the feature check rather than by export filters.
+
+## 022. 2026-12-31. Screenshots are MCP image blocks, sized for a model
+
+**Context.** A screenshot could be written to a file for the user to
+open, or returned to Claude. Phase 3's exit test is Claude confirming a
+fix from a screenshot, which means Claude has to see it.
+
+**Decision.** `godot_game_capture_screenshot` returns the PNG as an MCP
+image content block next to a text block with the dimensions, and
+downscales to 800 pixels wide by default, since a model reads a game
+frame at that size as well as at full resolution and the payload stays
+small. The image travels base64 inside the JSON-RPC relay, so the
+WebSocket buffers on both ends of the relay are 8 MiB instead of Godot's
+64 KiB default. No file is written; a later tool may add `save_to`.
+
+**Consequences.** Every screenshot costs tokens in proportion to its
+pixels, which the default keeps modest, and `max_width` trims it further
+for a quick look. Headless games cannot render, so the integration test
+for this tool opens a game window for a few seconds; machines without a
+display skip it with `GODOT_MCP_NO_WINDOW=1`.

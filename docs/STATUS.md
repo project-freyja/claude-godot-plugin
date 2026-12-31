@@ -2,7 +2,7 @@
 
 Read this first. Update it at the end of every session.
 
-**Last updated:** 2026-12-31 (session 6)
+**Last updated:** 2026-12-31 (session 7)
 
 ## Where we are
 
@@ -31,7 +31,12 @@ reads the script error with its line and backtrace. The `ClaudeRuntime`
 autoload connects the game back to the bridge and the editor relays
 `godot_game_get_tree` and `godot_game_get_node` to it (decision 021);
 `godot_run_start` reports `runtime_connected`, which arrives about 150 ms
-after launch.
+after launch. `godot_game_capture_screenshot` returns the viewport as an
+MCP image (decision 022). Phase 3's exit test is met as an integration
+test: a scene whose script crashes in `_ready` is launched, the script
+error comes back with its line and backtrace, `godot_script_write` fixes
+it as one undo step, the relaunch is clean, the live tree shows the
+node, and a 320x180 PNG of the window comes back (2026-12-31).
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -100,7 +105,7 @@ integration suite and confirm from a fresh session.
   `godot_scene_create`, `godot_scene_instantiate`, `godot_scene_close`,
   `godot_editor_select_nodes`, `godot_run_start`, `godot_run_stop`,
   `godot_run_status`, `godot_run_get_output`, `godot_game_get_tree`,
-  `godot_game_get_node` (2026-12-31)
+  `godot_game_get_node`, `godot_game_capture_screenshot` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
@@ -108,18 +113,16 @@ integration suite and confirm from a fresh session.
 
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
 undo and redo, every node tool, scene create, instantiate and close,
-select_nodes, the four run tools, and the live game tree and node tools
-through the runtime autoload. Phase 3 needs the screenshot tool and its
-exit test next.
+select_nodes, the four run tools, the live game tree and node tools, and
+screenshots through the runtime autoload. Phase 3's exit test passes;
+streaming runtime errors as notifications is the one Phase 3 item left.
 
 ## Next up
 
-1. `godot_game_capture_screenshot` (viewport PNG, downscaled, returned as
-   an MCP image) and Phase 3's exit test: launch, read a runtime error with
-   its stack, fix the script, relaunch, confirm with a screenshot. Headless
-   games cannot render, so the test needs a windowed run or a skip.
-2. Stream runtime errors and prints as notifications instead of polling
-   `godot_run_get_output`
+1. Stream runtime errors and prints as MCP notifications instead of
+   polling `godot_run_get_output`, which finishes Phase 3
+2. Phase 4, Play it: `godot_game_send_input`, `godot_game_pause` and
+   `godot_game_step`, `godot_game_set_property`, `godot_game_call_method`
 3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
 4. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing

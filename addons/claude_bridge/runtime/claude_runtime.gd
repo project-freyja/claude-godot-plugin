@@ -12,6 +12,8 @@ const TOKEN_PATH: String = "res://.godot/claude_bridge/token"
 const ARG_PREFIX: String = "--claude-bridge-port="
 const CLIENT_NAME: String = "claude-runtime/0.1.0"
 const RETRY_MS: int = 2000
+## A screenshot answer can be megabytes; the default 64 KiB would drop it.
+const OUTBOUND_BUFFER_SIZE: int = 8 * 1024 * 1024
 
 
 ## Stands in for the bridge's connection object. Requests arrive over the
@@ -61,6 +63,7 @@ static func port_from_args(args: PackedStringArray) -> int:
 
 func _connect() -> void:
 	_peer = WebSocketPeer.new()
+	_peer.outbound_buffer_size = OUTBOUND_BUFFER_SIZE
 	_was_open = false
 	var err: Error = _peer.connect_to_url("ws://127.0.0.1:%d" % _port)
 	if err != OK:
