@@ -58,8 +58,9 @@ func _register_handlers() -> void:
 	var system: RefCounted = SystemHandler.new(_token, _started_at_ms)
 	system.register(_dispatcher)
 	_handlers.append(system)
+	var scripts: RefCounted = ScriptHandler.new()
 	for handler: RefCounted in [
-		ProjectHandler.new(), SceneHandler.new(), NodeHandler.new(), ScriptHandler.new(), EditorHandler.new(),
+		ProjectHandler.new(), SceneHandler.new(), NodeHandler.new(scripts), scripts, EditorHandler.new(),
 	]:
 		handler.register(_dispatcher)
 		_handlers.append(handler)

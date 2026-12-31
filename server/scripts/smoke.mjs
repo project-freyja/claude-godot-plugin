@@ -52,6 +52,9 @@ const calls = [
   ["godot_node_create", { type: "NotAClass" }, true],
   ["godot_node_set_property", { path: "Player", properties: { color: 5 } }, true],
   ["godot_node_delete", { path: "Player" }, true],
+  ["godot_node_list_signals", { path: "Player" }],
+  ["godot_node_connect_signal", { path: "Player", signal: "nope", target: "." }, true],
+  ["godot_node_attach_script", { path: "Player", script: "scenes/main.tscn" }, true],
 ];
 
 let failed = false;

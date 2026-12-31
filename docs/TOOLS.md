@@ -82,9 +82,9 @@ All tools return `{ ok: true, ...result }` or
 | `godot_node_move` | done | Reparent or reorder a node. Params: `path`, `new_parent`, `index`, `keep_global_transform`. See details below. |
 | `godot_node_get_properties` | done | All editor-visible properties of one node with type, value, default and inspector hints. Params: `path`, `only_modified`. See details below. |
 | `godot_node_set_property` | done | Set one or more properties as one undo step; every value is type-checked before any is applied. Params: `path`, `properties`. See details below. |
-| `godot_node_attach_script` | planned | Attach an existing or new script. |
-| `godot_node_connect_signal` | planned | Connect a signal to a method on a target node. |
-| `godot_node_list_signals` | planned | Signals the node emits and existing connections. |
+| `godot_node_attach_script` | done | Attach an existing `.gd`, create and attach a new one in the same undo step, or detach. Params: `path`, `script`, `text`, `detach`. See details below. |
+| `godot_node_connect_signal` | done | Connect a signal to a method on a target node, optionally creating the method stub. Params: `path`, `signal`, `target`, `method`, `binds`, `deferred`, `one_shot`, `create_method`. See details below. |
+| `godot_node_list_signals` | done | Signals the node emits, with args and declaring class, and the scene's connections from and into it. Params: `path`, `include_internal`. See details below. |
 
 ### script
 
@@ -478,6 +478,69 @@ in the undo history, and undo puts it back at the same index with its
 owners restored. Signal connections from other nodes to the deleted node
 are kept on those nodes while it is gone. Returns `path`, `type`,
 `deleted: true`, `descendants` and `parent`.
+
+
+### `godot_node_list_signals`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The node. |
+| `include_internal` | bool | false | Also list non-persistent connections, which the editor makes for itself. |
+
+Returns `signals` (`{name, args: [{name, type}], declared_in}`, sorted by
+name; `declared_in` is the class or script path that declares the signal),
+`connections` (from this node's signals) and `incoming` (from other nodes
+into this node's methods). Each connection is `{signal, source, target,
+method, binds, persistent, deferred, one_shot}`; `target` is a node path,
+or `<Class>` for an object outside the scene. Only persistent connections
+are stored in the scene file, so those are the default.
+
+### `godot_node_connect_signal`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The node that emits the signal. |
+| `signal` | string | required | Signal name. |
+| `target` | string | required | The node whose method is called. |
+| `method` | string | `_on_<source>_<signal>` | Method on the target, source name in snake_case as the editor does. |
+| `binds` | array | `[]` | Extra arguments appended to every call. |
+| `deferred` | bool | false | `CONNECT_DEFERRED`. |
+| `one_shot` | bool | false | `CONNECT_ONE_SHOT`. |
+| `create_method` | bool | false | Append a stub for a missing method to the target's `.gd` script, in the same undo step. |
+
+The connection is made with `CONNECT_PERSIST`, so the scene file stores
+it. When the target has no such method (checked on its class and its
+script chain) the call fails with `GODOT_ERROR` unless `create_method` is
+true; then a stub in the editor's style is appended to the target's script,
+typed from the signal's arguments and the binds (`func _on_input(event:
+InputEvent, bind_0: int) -> void:`), and `diagnostics` for the script
+come back. Returns `source`, `signal`, `target`, `method`, `binds`,
+`deferred`, `one_shot`, `connected: true`, `method_created` and, when a
+stub was added, `script` and `diagnostics`.
+
+Errors: `NOT_FOUND` for the nodes or the signal, `GODOT_ERROR` when
+already connected, when the method is missing without `create_method`, or
+when the target has no `.gd` file to add it to.
+
+### `godot_node_attach_script`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The node. |
+| `script` | string | required unless `detach` | A `.gd` file, res:// or project-relative. |
+| `text` | string | template | Content for a script that does not exist yet. The template is `extends <Class>` with an empty `_ready()`. |
+| `detach` | bool | false | Remove the node's script instead. |
+
+An existing file is loaded and attached. A missing file is created and
+attached in one undo step (decision 018), so one Ctrl+Z removes both the
+file and the attachment, and the new text's `diagnostics` come back.
+Attaching the script a node already has is a no-op with `changed: false`.
+Returns `path`, `script`, `created`, `changed`, `previous_script` (or
+`null`), `diagnostics` when created, and `detached: true` for detach.
+
+Errors: `INVALID_PATH` for non-`.gd` paths, paths outside the project or
+the bridge's own scripts; `NOT_FOUND` for the node; `GODOT_ERROR` when the
+file is not a script or there is no script to detach.
 
 ## Destructive tools
 

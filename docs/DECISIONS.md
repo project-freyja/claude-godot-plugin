@@ -274,3 +274,28 @@ reparent into a parent that already has a child of the same name is
 refused rather than auto-renamed, so paths Claude holds stay valid.
 Type coercion lives in one static, headless-testable file rather than in
 each handler.
+
+## 018. 2026-12-31. A file write and a node change can share one undo step
+
+**Context.** Attaching a new script, and connecting a signal while adding
+the method stub, each change a file and a node. Decision 015 puts file
+writes in the global history and decision 017 puts node edits in the
+scene's. Two steps would make the user undo twice for one request, and
+undoing only the node half leaves a stray file.
+
+**Decision.** `EditorUndoRedoManager.create_action` is given the node as
+`custom_context`, which fixes the action's history to the edited scene's
+before any operation is added. The manager files an object with no
+history of its own (the bridge's handler) into the pending action's
+history, so the write operations join the node operations in that scene
+step. `attach_script` with a new file uses two handler methods,
+`_do_attach_new` (write, load, `set_script`) and `_undo_attach_new`
+(`set_script(previous)`, remove, evict); `connect_signal` with
+`create_method` adds the script's before and after text as write
+operations around `connect` and `disconnect`.
+
+**Consequences.** One Ctrl+Z reverts the request as the user sees it. The
+step lives in the scene's history, so it is undoable only while that scene
+is the current one, which matches the editor's own attach-script action.
+Redo re-creates the file from the text captured at the time, and redoing
+the connect re-appends the stub, so a redo chain reproduces the file.

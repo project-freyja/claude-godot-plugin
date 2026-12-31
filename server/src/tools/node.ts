@@ -1,11 +1,27 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { BridgeClient } from "../bridge.js";
-import { fail, toMcp } from "../result.js";
-import { forward } from "./forward.js";
+import type { LspClient } from "../lsp.js";
+import { fail, ok, toMcp, type McpToolResponse } from "../result.js";
+import { callBridge, forward } from "./forward.js";
+import { diagnoseFile, summarize } from "./script.js";
 
 /** node.* tools: one node in the edited scene. */
-export function registerNodeTools(server: McpServer, bridge: BridgeClient): void {
+export function registerNodeTools(server: McpServer, bridge: BridgeClient, lsp: LspClient): void {
+  const projectPath = lsp.config.projectPath;
+
+  /** Diagnostics for a .gd file the editor just changed, read back through the bridge. */
+  async function diagnoseScript(resPath: string, text?: string): Promise<Record<string, unknown>> {
+    let source = text;
+    if (source === undefined) {
+      const read = await callBridge(bridge, "script.read", { path: resPath });
+      if (!read.ok) return { available: false, ...read.error };
+      source = String(read.result["text"] ?? "");
+    }
+    const checked = await diagnoseFile(lsp, projectPath, resPath, source);
+    return checked.ok ? { available: true, ...summarize(checked.diagnostics, true) } : { available: false, ...checked.error };
+  }
+
   server.registerTool(
     "godot_node_get_properties",
     {
@@ -136,6 +152,91 @@ export function registerNodeTools(server: McpServer, bridge: BridgeClient): void
         );
       }
       return forward(bridge, "node.delete", { path: params.path });
+    },
+  );
+
+  server.registerTool(
+    "godot_node_list_signals",
+    {
+      title: "List a node's signals and connections",
+      description:
+        "Returns the signals a node can emit (name, typed args, and the class or script that " +
+        "declares each), the connections stored in the scene from this node's signals " +
+        "(connections) and into this node's methods from other nodes (incoming). Each " +
+        "connection has signal, source, target, method, binds and the deferred/one_shot flags.",
+      inputSchema: {
+        path: nodePath("The node"),
+        include_internal: z
+          .boolean()
+          .optional()
+          .describe("Also list non-persistent connections made by the editor itself. Default false."),
+      },
+    },
+    (params) => forward(bridge, "node.list_signals", params),
+  );
+
+  server.registerTool(
+    "godot_node_connect_signal",
+    {
+      title: "Connect a signal",
+      description:
+        "Connects a signal of one node to a method on another node, stored in the scene file, " +
+        "as one undo step. method defaults to the editor's convention _on_<node>_<signal>. " +
+        "If the target lacks the method, the call fails unless create_method is true, in which " +
+        "case a typed stub is appended to the target's script in the same undo step and the " +
+        "script's diagnostics are returned. Returns the connection as made.",
+      inputSchema: {
+        path: nodePath("The node that emits the signal"),
+        signal: z.string().describe("Signal name, such as 'pressed' or 'body_entered'."),
+        target: nodePath("The node whose method is called"),
+        method: z.string().optional().describe("Method on the target. Default: _on_<source_snake_case>_<signal>."),
+        binds: z.array(z.unknown()).optional().describe("Extra arguments appended to every call."),
+        deferred: z.boolean().optional().describe("CONNECT_DEFERRED. Default false."),
+        one_shot: z.boolean().optional().describe("CONNECT_ONE_SHOT. Default false."),
+        create_method: z
+          .boolean()
+          .optional()
+          .describe("Append a stub for a missing method to the target's .gd script. Default false."),
+      },
+    },
+    async (params): Promise<McpToolResponse> => {
+      const made = await callBridge(bridge, "node.connect_signal", params);
+      if (!made.ok) return toMcp(made.error);
+      if (made.result["method_created"] === true && typeof made.result["script"] === "string") {
+        return toMcp(ok({ ...made.result, diagnostics: await diagnoseScript(made.result["script"]) }));
+      }
+      return toMcp(ok(made.result));
+    },
+  );
+
+  server.registerTool(
+    "godot_node_attach_script",
+    {
+      title: "Attach, create or detach a node's script",
+      description:
+        "Attaches a .gd script to a node as one undo step. If the file does not exist it is " +
+        "created first, from text or from a minimal template extending the node's class, in " +
+        "the same undo step, and its diagnostics are returned. detach: true removes the node's " +
+        "script instead. Returns path, script, created, changed and previous_script.",
+      inputSchema: {
+        path: nodePath("The node"),
+        script: z.string().optional().describe("Script file, res:// or project-relative, ending in .gd. Required unless detach."),
+        text: z.string().optional().describe("Content for a new script. Default: extends <Class> with an empty _ready()."),
+        detach: z.boolean().optional().describe("Remove the node's script instead. Default false."),
+      },
+    },
+    async (params): Promise<McpToolResponse> => {
+      if (params.detach !== true && !params.script) {
+        return toMcp(fail("INVALID_PATH", "script is required unless detach is true."));
+      }
+      const made = await callBridge(bridge, "node.attach_script", params);
+      if (!made.ok) return toMcp(made.error);
+      if (made.result["created"] === true && typeof made.result["script"] === "string") {
+        const { text, ...rest } = made.result;
+        const diagnostics = await diagnoseScript(made.result["script"], typeof text === "string" ? text : undefined);
+        return toMcp(ok({ ...rest, diagnostics }));
+      }
+      return toMcp(ok(made.result));
     },
   );
 }

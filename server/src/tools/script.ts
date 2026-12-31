@@ -8,12 +8,12 @@ import { callBridge, forward, isRecord } from "./forward.js";
 
 const DEFAULT_MAX_FILES = 200;
 
-interface FileDiagnostic extends Diagnostic {
+export interface FileDiagnostic extends Diagnostic {
   readonly path: string;
 }
 
 /** Diagnostics for one res:// file, or the LSP failure as a ToolError. */
-async function diagnoseFile(
+export async function diagnoseFile(
   lsp: LspClient,
   projectPath: string,
   resPath: string,
@@ -29,7 +29,7 @@ async function diagnoseFile(
   }
 }
 
-function summarize(diagnostics: readonly FileDiagnostic[], includeWarnings: boolean): Record<string, unknown> {
+export function summarize(diagnostics: readonly FileDiagnostic[], includeWarnings: boolean): Record<string, unknown> {
   const kept = includeWarnings ? diagnostics : diagnostics.filter((d) => d.severity === "error");
   return {
     error_count: diagnostics.filter((d) => d.severity === "error").length,

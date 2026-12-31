@@ -19,6 +19,9 @@ const EXPECTED_TOOLS = [
   "godot_node_set_property",
   "godot_node_move",
   "godot_node_delete",
+  "godot_node_list_signals",
+  "godot_node_connect_signal",
+  "godot_node_attach_script",
   "godot_script_read",
   "godot_script_search",
   "godot_script_get_errors",
@@ -452,6 +455,137 @@ describe("node mutations", () => {
     expectError(await callTool(client, "godot_node_delete", { path: "Missing", confirm: true }), "NOT_FOUND", "missing");
 
     assert.equal(await treeText(), before, "no failed call changed the tree");
+  });
+});
+
+describe("signals and scripts", () => {
+  const scriptRes = "res://scripts/_claude_attach_test.gd";
+  const scriptAbs = path.join(sandboxPath, "scripts", "_claude_attach_test.gd");
+
+  async function treeText(): Promise<string> {
+    const call = await callTool(client, "godot_scene_get_tree", { include_properties: true });
+    return JSON.stringify(call.body);
+  }
+
+  after(async () => {
+    if (client) {
+      const probe = await callTool(client, "godot_scene_get_tree", { root: "ClaudeSig", depth: 0 });
+      if (!probe.isError) await callTool(client, "godot_node_delete", { path: "ClaudeSig", confirm: true });
+    }
+    await rm(scriptAbs, { force: true });
+    await rm(scriptAbs + ".uid", { force: true });
+  });
+
+  test("list_signals describes signals with their declaring class and no connections", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(await callTool(client, "godot_node_list_signals", { path: "Player" }), "signals");
+    assert.equal(body["type"], "ColorRect");
+    const signals = asArray(body["signals"], "signals").map((s) => asRecord(s, "s"));
+    const guiInput = signals.find((s) => s["name"] === "gui_input");
+    assert.deepEqual(guiInput, { name: "gui_input", args: [{ name: "event", type: "InputEvent" }], declared_in: "Control" });
+    assert.ok(signals.some((s) => s["name"] === "ready" && s["declared_in"] === "Node"));
+    assert.deepEqual(body["connections"], []);
+    assert.deepEqual(body["incoming"], []);
+    expectError(await callTool(client, "godot_node_list_signals", { path: "Missing" }), "NOT_FOUND", "missing");
+  });
+
+  test("attach new script, connect with a created stub, then undo everything", async (t) => {
+    if (!needsScene(t)) return;
+    expectOk(await callTool(client, "godot_scene_save", {}), "start clean");
+    const before = await treeText();
+    expectOk(await callTool(client, "godot_node_create", { type: "Node2D", name: "ClaudeSig" }), "create");
+
+    const attached = expectOk(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig", script: "scripts/_claude_attach_test.gd" }), "attach new");
+    assert.equal(attached["created"], true);
+    assert.equal(attached["script"], scriptRes);
+    assert.equal(attached["previous_script"], null);
+    assert.equal(attached["text"], undefined, "the text is not echoed back");
+    assert.equal(asRecord(attached["diagnostics"], "d")["error_count"], 0);
+    assert.equal(await readFile(scriptAbs, "utf8"), "extends Node2D\n\n\nfunc _ready() -> void:\n\tpass\n");
+    const tree = expectOk(await callTool(client, "godot_scene_get_tree", { root: "ClaudeSig", depth: 0 }), "tree");
+    assert.equal(asRecord(tree["root"], "root")["script"], scriptRes);
+
+    const missing = expectError(
+      await callTool(client, "godot_node_connect_signal", { path: "Player", signal: "visibility_changed", target: "ClaudeSig" }),
+      "GODOT_ERROR",
+      "no method",
+    );
+    assert.match(String(missing["hint"]), /create_method/);
+
+    const connected = expectOk(
+      await callTool(client, "godot_node_connect_signal", { path: "Player", signal: "visibility_changed", target: "ClaudeSig", create_method: true }),
+      "connect",
+    );
+    assert.equal(connected["method"], "_on_player_visibility_changed");
+    assert.equal(connected["method_created"], true);
+    assert.equal(asRecord(connected["diagnostics"], "d")["error_count"], 0);
+
+    const bound = expectOk(
+      await callTool(client, "godot_node_connect_signal", {
+        path: "Player",
+        signal: "gui_input",
+        target: "ClaudeSig",
+        method: "_on_input",
+        binds: [7, "x"],
+        deferred: true,
+        create_method: true,
+      }),
+      "connect with binds",
+    );
+    assert.deepEqual(bound["binds"], [7, "x"]);
+    assert.equal(bound["deferred"], true);
+    const text = await readFile(scriptAbs, "utf8");
+    assert.ok(text.includes("func _on_player_visibility_changed() -> void:\n\tpass"), text);
+    assert.ok(text.includes("func _on_input(event: InputEvent, bind_0: int, bind_1: String) -> void:"), text);
+
+    expectError(
+      await callTool(client, "godot_node_connect_signal", { path: "Player", signal: "visibility_changed", target: "ClaudeSig" }),
+      "GODOT_ERROR",
+      "already connected",
+    );
+    expectError(await callTool(client, "godot_node_connect_signal", { path: "Player", signal: "nope", target: "ClaudeSig" }), "NOT_FOUND", "no signal");
+
+    const listed = expectOk(await callTool(client, "godot_node_list_signals", { path: "Player" }), "list");
+    const conns = asArray(listed["connections"], "c").map((c) => asRecord(c, "c"));
+    assert.deepEqual(
+      conns.map((c) => [c["signal"], c["target"], c["method"], c["persistent"], c["deferred"]]),
+      [["visibility_changed", "ClaudeSig", "_on_player_visibility_changed", true, false], ["gui_input", "ClaudeSig", "_on_input", true, true]],
+    );
+    const incoming = expectOk(await callTool(client, "godot_node_list_signals", { path: "ClaudeSig" }), "incoming");
+    assert.equal(asArray(incoming["incoming"], "in").length, 2);
+
+    const existing = expectOk(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig", script: "scripts/main.gd" }), "attach existing");
+    assert.equal(existing["created"], false);
+    assert.equal(existing["changed"], true);
+    assert.equal(existing["previous_script"], scriptRes);
+    const same = expectOk(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig", script: "scripts/main.gd" }), "same again");
+    assert.equal(same["changed"], false);
+    const detached = expectOk(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig", detach: true }), "detach");
+    assert.equal(detached["detached"], true);
+    expectError(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig", detach: true }), "GODOT_ERROR", "nothing to detach");
+    expectError(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig", script: "scenes/main.tscn" }), "INVALID_PATH", "not gd");
+    expectError(await callTool(client, "godot_node_attach_script", { path: "ClaudeSig" }), "INVALID_PATH", "no script given");
+
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 6 }), "undo");
+    assert.deepEqual(
+      asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]),
+      [
+        "Claude: detach script from ClaudeSig",
+        "Claude: attach main.gd to ClaudeSig",
+        "Claude: connect gui_input to _on_input",
+        "Claude: connect visibility_changed to _on_player_visibility_changed",
+        "Claude: attach new _claude_attach_test.gd to ClaudeSig",
+        "Claude: create ClaudeSig",
+      ],
+    );
+    assert.equal(await treeText(), before, "tree restored");
+    assert.equal(await readFile(scriptAbs, "utf8").then(() => true, () => false), false, "the created script is gone");
+    assert.deepEqual(undo["unsaved_scenes"], []);
+
+    expectOk(await callTool(client, "godot_editor_redo", { steps: 6 }), "redo");
+    assert.ok((await readFile(scriptAbs, "utf8")).includes("_on_input"), "redo recreates the script with both stubs");
+    expectOk(await callTool(client, "godot_editor_undo", { steps: 6 }), "undo again");
+    assert.equal(await treeText(), before);
   });
 });
 

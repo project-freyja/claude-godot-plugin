@@ -13,7 +13,7 @@ export function registerAllTools(server: McpServer, bridge: BridgeClient, lsp: L
   registerPing(server, bridge);
   registerProjectTools(server, bridge);
   registerSceneTools(server, bridge);
-  registerNodeTools(server, bridge);
+  registerNodeTools(server, bridge, lsp);
   registerScriptTools(server, bridge, lsp);
   registerEditorTools(server, bridge);
 }
