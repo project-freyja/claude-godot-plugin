@@ -21,6 +21,10 @@ All tools return `{ ok: true, ...result }` or
   `Signal`. `StringName` becomes a plain string. Non-finite floats become
   `null`. Floats carry Godot's single-precision noise (`0.1199999973`); that
   is the stored value, not a bug.
+- **Paths.** File tools accept `res://scripts/main.gd`, `scripts/main.gd`
+  or `uid://...` and normalize them through `project_paths.gd`. Absolute
+  paths, `user://`, and any `..` segment are refused with `INVALID_PATH`.
+  Results always use `res://` paths.
 - **Error codes.** The addon fails a request with a JSON-RPC error whose
   `data.code` is one of the codes below and whose `data.hint` is advice for
   Claude. The server passes both through. A JSON-RPC error without
@@ -51,7 +55,7 @@ All tools return `{ ok: true, ...result }` or
 | Tool | Status | Purpose |
 | --- | --- | --- |
 | `godot_project_get_info` | done | Project name, absolute path, Godot version, main scene, feature tags, rendering method, viewport size, autoloads, enabled editor plugins. |
-| `godot_project_list_files` | planned | List files under `res://` with optional glob and type filter. |
+| `godot_project_list_files` | done | List files under `res://` with their editor resource type. Params: `path`, `glob`, `type`, `recursive`, `include_sidecars`, `limit`. See details below. |
 | `godot_project_get_setting` | planned | Read a `ProjectSettings` key. |
 | `godot_project_set_setting` | planned | Write a `ProjectSettings` key. Destructive: requires `confirm: true`. |
 | `godot_project_get_input_map` | planned | All input actions and their events. |
@@ -85,10 +89,10 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_script_read` | planned | Read a `.gd` file. |
+| `godot_script_read` | done | Read a `.gd` file, or any text file in the project. Params: `path`, `max_bytes`. See details below. |
 | `godot_script_write` | planned | Write a `.gd` file and trigger reload. Returns parse errors if any. |
 | `godot_script_get_errors` | planned | Current parse and analysis errors across the project. |
-| `godot_script_search` | planned | Grep across scripts with a regex. |
+| `godot_script_search` | done | Regex search over project text files, `.gd` by default. Params: `pattern`, `path`, `glob`, `case_sensitive`, `context`, `max_results`. See details below. |
 | `godot_script_get_class_info` | planned | Methods, properties, signals of a built-in class, from `ClassDB`. |
 
 ### resource
@@ -104,7 +108,7 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_editor_get_log` | planned | Last N lines of the editor Output panel. |
+| `godot_editor_get_log` | done | Last N lines of the editor Output panel, falling back to the bridge's own log. Params: `count`, `source`. See details below. |
 | `godot_editor_capture_viewport` | planned | Screenshot of the 2D or 3D editor viewport. |
 | `godot_editor_select_nodes` | planned | Set editor selection, so the user sees what Claude is pointing at. |
 | `godot_editor_undo` / `godot_editor_redo` | planned | Step the undo history. |
@@ -141,6 +145,75 @@ No params. Returns `name`, `project_path` (absolute, trailing slash),
 `godot_version`, `main_scene` (res:// path, uid resolved), `features`
 (string array), `rendering_method`, `viewport_size: {width, height}`,
 `autoloads: [{name, path, singleton}]`, `editor_plugins` (plugin.cfg paths).
+
+### `godot_project_list_files`
+
+Params, all optional:
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | `res://` | Directory to list. |
+| `glob` | string | none | Wildcard matched against the path relative to the project root. `*` matches any characters including `/`, `?` matches one. `*.gd` finds scripts anywhere. |
+| `type` | string | none | Only files of this editor resource type: `GDScript`, `PackedScene`, `Texture2D`, `Resource`, ... |
+| `recursive` | bool | true | Descend into subfolders. |
+| `include_sidecars` | bool | false | Also list `.import` and `.uid` files. |
+| `limit` | int, 1..5000 | 500 | Maximum files returned. |
+
+Returns `path`, `files: [{path, type?}]` sorted by path, `total` (files
+that matched, before `limit`) and `truncated`. `type` is omitted for files
+the editor does not treat as resources. Skips `.godot`, `.git`, hidden
+entries and any folder containing a `.gdignore`. Symlinked folders are
+followed.
+
+Errors: `INVALID_PATH`, `NOT_FOUND` when the directory does not exist.
+
+### `godot_script_read`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | File to read. |
+| `max_bytes` | int | 262144 | Read at most this many bytes. |
+
+Returns `path`, `text`, `size_bytes`, `line_count` (of the returned text),
+`truncated` and `type` when the editor knows it. Any text file works, not
+only `.gd`. A file containing NUL bytes is refused with `GODOT_ERROR`.
+
+Errors: `INVALID_PATH`, `NOT_FOUND` (the hint says when the path is a
+directory), `GODOT_ERROR` for unreadable or binary files.
+
+### `godot_script_search`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `pattern` | string | required | PCRE2 regular expression, matched per line. |
+| `path` | string | `res://` | Directory to search. |
+| `glob` | string | `*.gd` | Wildcard on the project-relative path; `*` crosses folders. `*` alone searches every text file. |
+| `case_sensitive` | bool | true | |
+| `context` | int, 0..5 | 0 | Lines before and after each match. |
+| `max_results` | int, 1..2000 | 200 | Matches to return. |
+
+Returns `matches: [{path, line, text, before?, after?}]` (`line` is
+1-based; `before` and `after` only when `context` > 0), `total` (matches
+found), `truncated` and `files_searched`. Walks the same files as
+`godot_project_list_files`, skipping binary files and files over 2 MiB.
+
+Errors: `GODOT_ERROR` for an invalid regex or empty pattern,
+`INVALID_PATH`, `NOT_FOUND`.
+
+### `godot_editor_get_log`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `count` | int, 1..500 | 50 | Lines to return from the end. |
+| `source` | `editor` or `bridge` | `editor` | Where to read from. |
+
+Returns `lines`, `source` and `total` (lines available before `count`).
+`editor` reads the Output panel's text, which includes `print()` from the
+editor and from a game run through the editor, warnings and errors. That
+read walks the editor's own controls (`EditorLog` and its `RichTextLabel`),
+which is not a scripting API; if a Godot version moves it, the tool returns
+the addon's ring buffer instead and `source` says `bridge`. Only the panel's
+visible text is read, so active Output filters hide lines here too.
 
 ### `godot_scene_list_open`
 

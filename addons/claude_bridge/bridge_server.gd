@@ -9,6 +9,8 @@ const SystemHandler := preload("res://addons/claude_bridge/handlers/system_handl
 const ProjectHandler := preload("res://addons/claude_bridge/handlers/project_handler.gd")
 const SceneHandler := preload("res://addons/claude_bridge/handlers/scene_handler.gd")
 const NodeHandler := preload("res://addons/claude_bridge/handlers/node_handler.gd")
+const ScriptHandler := preload("res://addons/claude_bridge/handlers/script_handler.gd")
+const EditorHandler := preload("res://addons/claude_bridge/handlers/editor_handler.gd")
 
 const BIND_ADDRESS: String = "127.0.0.1"
 const TOKEN_PATH: String = "res://.godot/claude_bridge/token"
@@ -56,7 +58,9 @@ func _register_handlers() -> void:
 	var system: RefCounted = SystemHandler.new(_token, _started_at_ms)
 	system.register(_dispatcher)
 	_handlers.append(system)
-	for handler: RefCounted in [ProjectHandler.new(), SceneHandler.new(), NodeHandler.new()]:
+	for handler: RefCounted in [
+		ProjectHandler.new(), SceneHandler.new(), NodeHandler.new(), ScriptHandler.new(), EditorHandler.new(),
+	]:
 		handler.register(_dispatcher)
 		_handlers.append(handler)
 

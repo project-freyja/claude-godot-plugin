@@ -131,3 +131,20 @@ falls back to `GODOT_ERROR` otherwise.
 **Consequences.** Handlers write `Dispatcher.make_error(Dispatcher.NOT_FOUND,
 message, hint)` and Claude sees the documented code. New codes need a line in
 `rpc_dispatcher.gd`, `result.ts` and `docs/TOOLS.md`.
+
+## 012. 2026-12-31. File reads go through the editor, with the path guard in the addon
+
+**Context.** `docs/ARCHITECTURE.md` said the server refuses file operations
+outside the project root, which suggested the Node side would read files
+from disk. The server knows the project path, so it could.
+
+**Decision.** File listing and reading are editor RPCs (`project.list_files`,
+`script.read`). One GDScript helper, `project_paths.gd`, normalizes input
+and refuses anything outside `res://`; every file-touching handler uses it.
+The server stays a thin forwarder.
+
+**Consequences.** Tools get `res://` and `uid://` resolution, the editor's
+resource types and its `.gdignore` rules for free, and results match what
+the FileSystem dock shows. The cost is that a file tool needs the editor
+open, which every other tool needs anyway. Later write tools get the same
+guard without new code.

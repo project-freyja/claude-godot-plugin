@@ -1,0 +1,120 @@
+@tool
+extends RefCounted
+## script.* methods. Read-only for now: file text and regex search over res://.
+
+const Dispatcher := preload("res://addons/claude_bridge/rpc_dispatcher.gd")
+const ProjectPaths := preload("res://addons/claude_bridge/project_paths.gd")
+
+const DEFAULT_MAX_BYTES: int = 256 * 1024
+const MAX_MAX_BYTES: int = 4 * 1024 * 1024
+const DEFAULT_MAX_RESULTS: int = 200
+const MAX_MAX_RESULTS: int = 2000
+const MAX_CONTEXT: int = 5
+## Files larger than this are skipped by search; they are not source.
+const SEARCH_MAX_FILE_BYTES: int = 2 * 1024 * 1024
+
+
+func register(dispatcher: RefCounted) -> void:
+	dispatcher.register("script.read", _read)
+	dispatcher.register("script.search", _search)
+
+
+func _read(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var raw: String = str(params.get("path", ""))
+	var path: String = ProjectPaths.normalize(raw)
+	if path.is_empty() or path == "res://":
+		return Dispatcher.make_error(
+			Dispatcher.INVALID_PATH, "Not a file inside the project: %s" % raw,
+			"Use a res:// path or one relative to the project root, such as scripts/main.gd.")
+	if not FileAccess.file_exists(path):
+		var hint: String = "Call godot_project_list_files to find it."
+		if DirAccess.dir_exists_absolute(path):
+			hint = "%s is a directory. Call godot_project_list_files with path to list it." % path
+		return Dispatcher.make_error(Dispatcher.NOT_FOUND, "No file at %s" % path, hint)
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return Dispatcher.make_error(
+			Dispatcher.GODOT_ERROR, "Cannot open %s: %s" % [path, error_string(FileAccess.get_open_error())])
+	var size: int = f.get_length()
+	var max_bytes: int = clampi(int(params.get("max_bytes", DEFAULT_MAX_BYTES)), 1, MAX_MAX_BYTES)
+	var bytes: PackedByteArray = f.get_buffer(mini(size, max_bytes))
+	f.close()
+	if bytes.find(0) != -1:
+		return Dispatcher.make_error(
+			Dispatcher.GODOT_ERROR, "%s is not a text file" % path,
+			"This tool reads text such as .gd, .tscn, .tres, .gdshader and .json.")
+	var text: String = bytes.get_string_from_utf8()
+	var out: Dictionary = {
+		"path": path,
+		"text": text,
+		"size_bytes": size,
+		"line_count": text.count("\n") + (0 if text.is_empty() or text.ends_with("\n") else 1),
+		"truncated": size > bytes.size(),
+	}
+	var type: String = EditorInterface.get_resource_filesystem().get_file_type(path)
+	if not type.is_empty():
+		out["type"] = type
+	return out
+
+
+func _search(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var pattern: String = str(params.get("pattern", ""))
+	if pattern.is_empty():
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "pattern is required")
+	var case_sensitive: bool = bool(params.get("case_sensitive", true))
+	var regex: RegEx = RegEx.new()
+	var compiled: Error = regex.compile(pattern if case_sensitive else "(?i)" + pattern)
+	if compiled != OK or not regex.is_valid():
+		return Dispatcher.make_error(
+			Dispatcher.GODOT_ERROR, "Invalid regular expression: %s" % pattern,
+			"Godot uses PCRE2 syntax. Escape literal dots, parentheses and brackets.")
+	var dir_path: String = ProjectPaths.normalize(str(params.get("path", "")))
+	if dir_path.is_empty():
+		return Dispatcher.make_error(
+			Dispatcher.INVALID_PATH, "Path is outside the project: %s" % str(params.get("path", "")),
+			"Use a res:// path or one relative to the project root.")
+	if not DirAccess.dir_exists_absolute(dir_path):
+		return Dispatcher.make_error(Dispatcher.NOT_FOUND, "No directory at %s" % dir_path)
+	var glob: String = str(params.get("glob", "*.gd"))
+	var context: int = clampi(int(params.get("context", 0)), 0, MAX_CONTEXT)
+	var max_results: int = clampi(int(params.get("max_results", DEFAULT_MAX_RESULTS)), 1, MAX_MAX_RESULTS)
+
+	var matches: Array = []
+	var total: int = 0
+	var files_searched: int = 0
+	for path: String in ProjectPaths.walk(dir_path, true, false):
+		if not glob.is_empty() and not ProjectPaths.relative(path).match(glob):
+			continue
+		var lines: PackedStringArray = _read_lines_for_search(path)
+		if lines.is_empty():
+			continue
+		files_searched += 1
+		for i: int in lines.size():
+			if regex.search(lines[i]) == null:
+				continue
+			total += 1
+			if matches.size() >= max_results:
+				continue
+			var hit: Dictionary = {"path": path, "line": i + 1, "text": lines[i]}
+			if context > 0:
+				hit["before"] = lines.slice(maxi(0, i - context), i)
+				hit["after"] = lines.slice(i + 1, mini(lines.size(), i + 1 + context))
+			matches.append(hit)
+	return {
+		"matches": matches,
+		"total": total,
+		"truncated": total > matches.size(),
+		"files_searched": files_searched,
+	}
+
+
+## Lines of a text file, or empty for binary, oversized or unreadable ones.
+func _read_lines_for_search(path: String) -> PackedStringArray:
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null or f.get_length() > SEARCH_MAX_FILE_BYTES:
+		return PackedStringArray()
+	var bytes: PackedByteArray = f.get_buffer(f.get_length())
+	f.close()
+	if bytes.is_empty() or bytes.find(0) != -1:
+		return PackedStringArray()
+	return bytes.get_string_from_utf8().split("\n")

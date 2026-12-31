@@ -1,13 +1,18 @@
 @tool
 extends RefCounted
-## project.* read methods. Everything here comes from ProjectSettings and
-## Engine; nothing touches the scene tree.
+## project.* read methods: ProjectSettings and the project's files.
 
 const Codec := preload("res://addons/claude_bridge/codec.gd")
+const Dispatcher := preload("res://addons/claude_bridge/rpc_dispatcher.gd")
+const ProjectPaths := preload("res://addons/claude_bridge/project_paths.gd")
+
+const DEFAULT_LIMIT: int = 500
+const MAX_LIMIT: int = 5000
 
 
 func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("project.get_info", _get_info)
+	dispatcher.register("project.list_files", _list_files)
 
 
 func _get_info(_params: Dictionary, _conn: RefCounted) -> Dictionary:
@@ -26,6 +31,43 @@ func _get_info(_params: Dictionary, _conn: RefCounted) -> Dictionary:
 		"autoloads": _autoloads(),
 		"editor_plugins": ProjectSettings.get_setting("editor_plugins/enabled", PackedStringArray()),
 	})
+
+
+func _list_files(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var dir_path: String = ProjectPaths.normalize(str(params.get("path", "")))
+	if dir_path.is_empty():
+		return Dispatcher.make_error(
+			Dispatcher.INVALID_PATH, "Path is outside the project: %s" % str(params.get("path", "")),
+			"Use a res:// path or one relative to the project root.")
+	if not DirAccess.dir_exists_absolute(dir_path):
+		return Dispatcher.make_error(
+			Dispatcher.NOT_FOUND, "No directory at %s" % dir_path,
+			"Call godot_project_list_files without path to see the project root.")
+	var glob: String = str(params.get("glob", ""))
+	var type_filter: String = str(params.get("type", ""))
+	var recursive: bool = bool(params.get("recursive", true))
+	var include_sidecars: bool = bool(params.get("include_sidecars", false))
+	var limit: int = clampi(int(params.get("limit", DEFAULT_LIMIT)), 1, MAX_LIMIT)
+
+	var fs: EditorFileSystem = EditorInterface.get_resource_filesystem()
+	var files: Array = []
+	var matched: int = 0
+	for full: String in ProjectPaths.walk(dir_path, recursive, include_sidecars):
+		var rel: String = ProjectPaths.relative(full)
+		var type: String = fs.get_file_type(full)
+		if (glob.is_empty() or rel.match(glob)) and (type_filter.is_empty() or type == type_filter):
+			matched += 1
+			if files.size() < limit:
+				var info: Dictionary = {"path": full}
+				if not type.is_empty():
+					info["type"] = type
+				files.append(info)
+	return {
+		"path": dir_path,
+		"files": files,
+		"total": matched,
+		"truncated": matched > files.size(),
+	}
 
 
 ## Autoload entries as the editor shows them. A leading "*" in the stored

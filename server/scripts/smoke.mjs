@@ -23,6 +23,7 @@ await client.connect(transport);
 const tools = await client.listTools();
 console.log("tools:", tools.tools.map((t) => t.name).join(", "));
 
+// [tool, args, expectError]
 const calls = [
   ["godot_ping", {}],
   ["godot_project_get_info", {}],
@@ -31,17 +32,30 @@ const calls = [
   ["godot_scene_get_tree", { root: "Player", depth: 0 }],
   ["godot_node_get_properties", { path: "Player", only_modified: true }],
   ["godot_node_get_properties", { path: "." }],
-  ["godot_scene_get_tree", { root: "DoesNotExist" }],
+  ["godot_project_list_files", {}],
+  ["godot_project_list_files", { glob: "*.gd", type: "GDScript" }],
+  ["godot_script_read", { path: "scripts/main.gd" }],
+  ["godot_script_read", { path: "res://scenes/main.tscn", max_bytes: 64 }],
+  ["godot_script_search", { pattern: "func _process\\(", context: 1 }],
+  ["godot_script_search", { pattern: "color", glob: "*.tscn", case_sensitive: false }],
+  ["godot_editor_get_log", { count: 5 }],
+  ["godot_editor_get_log", { count: 3, source: "bridge" }],
+  ["godot_script_search", { pattern: "(" }, true],
+  ["godot_scene_get_tree", { root: "DoesNotExist" }, true],
+  ["godot_script_read", { path: "../CLAUDE.md" }, true],
+  ["godot_script_read", { path: "/etc/hosts" }, true],
+  ["godot_script_read", { path: "scripts" }, true],
 ];
 
 let failed = false;
-for (const [name, args] of calls) {
+for (const [name, args, expectError = false] of calls) {
   const res = await client.callTool({ name, arguments: args });
   const text = res.content[0]?.text ?? "";
   console.log(`\n${name} ${JSON.stringify(args)} ->\n${text}`);
-  // The last call is expected to fail with NOT_FOUND; everything else must pass.
-  const expectError = args.root === "DoesNotExist";
-  if (Boolean(res.isError) !== expectError) failed = true;
+  if (Boolean(res.isError) !== expectError) {
+    failed = true;
+    console.log(`!! expected ${expectError ? "an error" : "success"}`);
+  }
 }
 
 await client.close();
