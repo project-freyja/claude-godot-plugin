@@ -69,6 +69,13 @@ const calls = [
   ["godot_game_pause", {}, true],
   ["godot_game_step", { frames: 2 }, true],
   ["godot_game_set_property", { path: "Player", properties: { visible: false } }, true],
+  ["godot_project_get_setting", { name: "nope/nothing" }, true],
+  ["godot_project_set_setting", { name: "claude_test/x", value: 1 }, true],
+  ["godot_project_set_setting", { name: "no-slash", value: 1, confirm: true }, true],
+  ["godot_project_set_setting", { name: "display/window/size/viewport_width", value: "wide", confirm: true }, true],
+  ["godot_input_set_action", { name: "_claude_smoke", events: [{ type: "key", key: "NotAKey" }] }, true],
+  ["godot_input_remove_action", { name: "ui_accept" }, true],
+  ["godot_input_remove_action", { name: "_claude_missing" }, true],
   ["godot_game_call_method", { path: ".", method: "get_child_count" }, true],
 ];
 

@@ -51,6 +51,13 @@ builds an arena with a blue player and a red goal, holds right through a
 left its start and the goal turned green, then cross-checks the game's
 print and label (met 2026-12-31).
 
+Phase 5, Resources and project settings, is under way: project settings
+can be read by name or prefix and set as an undo step that saves
+`project.godot` (`confirm: true` required), and the Input Map can be
+listed, extended and trimmed with key, mouse and joypad bindings
+(decision 026). An action added this way is seen by the next launched
+game, which the integration suite checks with `godot_game_send_input`.
+
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
 through a small LSP client in the Node server (decision 014). Structured
@@ -120,7 +127,10 @@ integration suite and confirm from a fresh session.
   `godot_run_status`, `godot_run_get_output`, `godot_game_get_tree`,
   `godot_game_get_node`, `godot_game_capture_screenshot`,
   `godot_game_send_input`, `godot_game_pause`, `godot_game_step`,
-  `godot_game_set_property`, `godot_game_call_method` (2026-12-31)
+  `godot_game_set_property`, `godot_game_call_method`,
+  `godot_project_get_setting`, `godot_project_list_settings`,
+  `godot_project_set_setting`, `godot_input_list_actions`,
+  `godot_input_set_action`, `godot_input_remove_action` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
@@ -131,15 +141,14 @@ undo and redo, every node tool, scene create, instantiate and close,
 select_nodes, the four run tools, the live game tree and node tools, and
 screenshots through the runtime autoload, a waiting output read with log
 notifications, and game input, pause, step, property writes and method
-calls. Phases 1 to 4 are complete; Phase 5, resources and project
-settings, is next.
+calls, project settings and the input map. Phases 1 to 4 are complete;
+Phase 5 needs resource tools and class info, then its exit test.
 
 ## Next up
 
-1. Phase 5, Resources and project settings: `godot_resource_*` tools,
-   `godot_project_get_setting` / `set_setting`, input map tools,
-   `godot_script_get_class_info` from `ClassDB`; done when Claude can
-   create a material, a tileset and an input action
+1. Phase 5's `godot_resource_*` tools (create, read, set properties, save
+   a `.tres`), then `godot_script_get_class_info` from `ClassDB`, then its
+   exit test: create a material, a tileset and an input action
 2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
 3. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing

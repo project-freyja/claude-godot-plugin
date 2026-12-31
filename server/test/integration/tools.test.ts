@@ -46,6 +46,12 @@ const EXPECTED_TOOLS = [
   "godot_game_step",
   "godot_game_set_property",
   "godot_game_call_method",
+  "godot_project_get_setting",
+  "godot_project_list_settings",
+  "godot_project_set_setting",
+  "godot_input_list_actions",
+  "godot_input_set_action",
+  "godot_input_remove_action",
 ];
 
 let editor: EditorHandle | null = null;
@@ -1211,6 +1217,131 @@ describe("phase 4 exit test: move the player to the goal and judge it from scree
     assert.equal(asArray(status["properties"], "p").map((p) => asRecord(p, "p")).find((p) => p["name"] === "text")?.["value"], "GOAL");
     expectOk(await callTool(client, "godot_run_stop", {}), "stop");
     expectOk(await callTool(client, "godot_scene_close", {}), "close");
+  });
+});
+
+describe("project settings", () => {
+  const projectFile = path.join(sandboxPath, "project.godot");
+
+  after(async () => {
+    // A failed run must not leave the sandbox's project.godot changed.
+    if (!client) return;
+    const custom = await callTool(client, "godot_project_get_setting", { name: "claude_test/number" });
+    if (!custom.isError) await callTool(client, "godot_project_set_setting", { name: "claude_test/number", value: null, confirm: true });
+    const width = await callTool(client, "godot_project_get_setting", { name: "display/window/size/viewport_width" });
+    if (width.body["value"] !== 960) await callTool(client, "godot_project_set_setting", { name: "display/window/size/viewport_width", value: 960, confirm: true });
+  });
+
+  test("get and list read defaults and overrides; set is an undo step that saves the file", async (t) => {
+    if (!needsEditor(t)) return;
+    const original = await readFile(projectFile, "utf8");
+    const width = expectOk(await callTool(client, "godot_project_get_setting", { name: "display/window/size/viewport_width" }), "get");
+    assert.deepEqual([width["value"], width["default"], width["modified"]], [960, 1152, true]);
+    const name = expectOk(await callTool(client, "godot_project_get_setting", { name: "application/config/name" }), "name");
+    assert.equal(name["value"], "Claude Bridge Sandbox");
+    expectError(await callTool(client, "godot_project_get_setting", { name: "nope/nothing" }), "NOT_FOUND", "missing");
+
+    const sizes = expectOk(await callTool(client, "godot_project_list_settings", { prefix: "display/window/size/" }), "list");
+    const names = asArray(sizes["settings"], "s").map((x) => asRecord(x, "s")["name"]);
+    assert.ok(names.includes("display/window/size/viewport_width") && names.includes("display/window/size/mode"), names.join(","));
+    assert.equal(sizes["truncated"], false);
+    const changed = expectOk(await callTool(client, "godot_project_list_settings", { prefix: "display/", modified_only: true }), "modified");
+    assert.deepEqual(
+      asArray(changed["settings"], "s").map((x) => asRecord(x, "s")["name"]).sort(),
+      ["display/window/size/viewport_height", "display/window/size/viewport_width"],
+    );
+
+    const unconfirmed = expectError(await callTool(client, "godot_project_set_setting", { name: "claude_test/number", value: 42 }), "DESTRUCTIVE_CONFIRM", "no confirm");
+    assert.match(String(unconfirmed["hint"]), /confirm: true/);
+    assert.equal(await readFile(projectFile, "utf8"), original, "refused before anything changed");
+
+    // A custom setting: created, saved, visible in the file, removed by undo.
+    const set = expectOk(await callTool(client, "godot_project_set_setting", { name: "claude_test/number", value: 42, confirm: true }), "set custom");
+    assert.deepEqual([set["created"], set["value"], set["previous"], set["saved"]], [true, 42, null, true]);
+    assert.match(await readFile(projectFile, "utf8"), /\[claude_test\]\n\nnumber=42\n/, "saved as an int");
+    const got = expectOk(await callTool(client, "godot_project_get_setting", { name: "claude_test/number" }), "get custom");
+    assert.deepEqual([got["value"], got["modified"], "default" in got], [42, true, false]);
+
+    // A built-in setting keeps its type: a string is refused, an integral float becomes the int.
+    const bad = expectError(await callTool(client, "godot_project_set_setting", { name: "display/window/size/viewport_width", value: "wide", confirm: true }), "GODOT_ERROR", "wrong type");
+    assert.match(String(bad["message"]), /int/);
+    const widened = expectOk(await callTool(client, "godot_project_set_setting", { name: "display/window/size/viewport_width", value: 1000, confirm: true }), "set builtin");
+    assert.deepEqual([widened["value"], widened["previous"], widened["created"]], [1000, 960, false]);
+    assert.match(await readFile(projectFile, "utf8"), /viewport_width=1000/);
+
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 2 }), "undo both");
+    assert.deepEqual(undo["actions"], [
+      { history: "global", action: "Claude: set setting display/window/size/viewport_width" },
+      { history: "global", action: "Claude: set setting claude_test/number" },
+    ]);
+    expectError(await callTool(client, "godot_project_get_setting", { name: "claude_test/number" }), "NOT_FOUND", "gone after undo");
+    assert.equal(expectOk(await callTool(client, "godot_project_get_setting", { name: "display/window/size/viewport_width" }), "back")["value"], 960);
+    assert.equal(await readFile(projectFile, "utf8"), original, "project.godot is byte-identical after undo");
+    expectError(await callTool(client, "godot_project_set_setting", { name: "claude_test/number", value: null, confirm: true }), "NOT_FOUND", "nothing to remove");
+    expectError(await callTool(client, "godot_project_set_setting", { name: "noslash", value: 1, confirm: true }), "GODOT_ERROR", "bad name");
+  });
+});
+
+describe("input map", () => {
+  const projectFile = path.join(sandboxPath, "project.godot");
+
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+      const actions = await callTool(client, "godot_input_list_actions", {});
+      if (asArray(actions.body["actions"] ?? [], "a").some((a) => asRecord(a, "a")["name"] === "_claude_jump")) {
+        await callTool(client, "godot_input_remove_action", { name: "_claude_jump" });
+      }
+    }
+  });
+
+  test("an action is added, seen by a launched game, extended, removed, and every step undone", async (t) => {
+    if (!needsEditor(t)) return;
+    const original = await readFile(projectFile, "utf8");
+    const before = expectOk(await callTool(client, "godot_input_list_actions", {}), "list");
+    assert.equal(before["count"], 0, "the sandbox has no custom actions");
+    const builtin = expectOk(await callTool(client, "godot_input_list_actions", { include_builtin: true }), "builtin");
+    const accept = asArray(builtin["actions"], "a").map((a) => asRecord(a, "a")).find((a) => a["name"] === "ui_accept");
+    assert.ok(accept !== undefined && accept["builtin"] === true && accept["modified"] === false, JSON.stringify(accept));
+    assert.deepEqual(asArray(accept?.["events"], "e").map((e) => asRecord(e, "e")["key"]), ["Enter", "Kp Enter", "Space"]);
+
+    const added = expectOk(await callTool(client, "godot_input_set_action", {
+      name: "_claude_jump",
+      events: [{ type: "key", key: "Space" }, { type: "joypad_button", button: "a" }],
+      deadzone: 0.5,
+    }), "add");
+    assert.deepEqual([added["created"], added["deadzone"], added["modified"]], [true, 0.5, true]);
+    assert.deepEqual(added["events"], [{ type: "key", key: "Space", physical: true }, { type: "joypad_button", button: "a" }]);
+    assert.match(await readFile(projectFile, "utf8"), /\[input\]\n\n_claude_jump=\{/);
+
+    // A game launched now has the action.
+    expectOk(await callTool(client, "godot_run_start", { headless: true }), "start");
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "_claude_jump" }] }), "the game knows the action");
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+
+    const extended = expectOk(await callTool(client, "godot_input_set_action", { name: "_claude_jump", events: [{ type: "mouse_button", button: "left" }], mode: "append" }), "append");
+    assert.equal(asArray(extended["events"], "e").length, 3);
+    assert.equal(extended["deadzone"], 0.5, "deadzone kept");
+    const listed = expectOk(await callTool(client, "godot_input_list_actions", {}), "list again");
+    assert.deepEqual(asArray(listed["actions"], "a").map((a) => asRecord(a, "a")["name"]), ["_claude_jump"]);
+
+    const bad = expectError(await callTool(client, "godot_input_set_action", { name: "_claude_jump", events: [{ type: "key", key: "NotAKey" }] }), "GODOT_ERROR", "bad key");
+    assert.match(String(bad["message"]), /events\[0\]/);
+    expectError(await callTool(client, "godot_input_remove_action", { name: "ui_accept" }), "GODOT_ERROR", "builtin kept");
+    expectError(await callTool(client, "godot_input_remove_action", { name: "_claude_missing" }), "NOT_FOUND", "missing");
+    const removed = expectOk(await callTool(client, "godot_input_remove_action", { name: "_claude_jump" }), "remove");
+    assert.equal(removed["removed"], true);
+    assert.equal(expectOk(await callTool(client, "godot_input_list_actions", {}), "empty")["count"], 0);
+
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 3 }), "undo all three");
+    assert.deepEqual(asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]), [
+      "Claude: remove input action _claude_jump",
+      "Claude: update input action _claude_jump",
+      "Claude: add input action _claude_jump",
+    ]);
+    assert.equal(expectOk(await callTool(client, "godot_input_list_actions", {}), "after undo")["count"], 0);
+    assert.equal(await readFile(projectFile, "utf8"), original, "project.godot is byte-identical after undo");
   });
 });
 

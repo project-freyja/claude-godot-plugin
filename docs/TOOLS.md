@@ -57,8 +57,12 @@ All tools return `{ ok: true, ...result }` or
 | --- | --- | --- |
 | `godot_project_get_info` | done | Project name, absolute path, Godot version, main scene, feature tags, rendering method, viewport size, autoloads, enabled editor plugins. |
 | `godot_project_list_files` | done | List files under `res://` with their editor resource type. Params: `path`, `glob`, `type`, `recursive`, `include_sidecars`, `limit`. See details below. |
-| `godot_project_get_setting` | planned | Read a `ProjectSettings` key. |
-| `godot_project_set_setting` | planned | Write a `ProjectSettings` key. Destructive: requires `confirm: true`. |
+| `godot_project_get_setting` | done | One setting with its value, default and modified flag. Params: `name`. See details below. |
+| `godot_project_list_settings` | done | Settings by name prefix, optionally only overrides. Params: `prefix`, `modified_only`. See details below. |
+| `godot_project_set_setting` | done | Set or remove a setting and save `project.godot`, as an undo step. Destructive: `confirm: true`. Params: `name`, `value`, `confirm`. See details below. |
+| `godot_input_list_actions` | done | The Input Map with each action's bindings. Params: `include_builtin`. See details below. |
+| `godot_input_set_action` | done | Add an action or replace or extend its bindings, as an undo step. Params: `name`, `events`, `deadzone`, `mode`. See details below. |
+| `godot_input_remove_action` | done | Remove a custom action, as an undo step. Params: `name`. See details below. |
 | `godot_project_get_input_map` | planned | All input actions and their events. |
 | `godot_project_set_input_action` | planned | Create or replace an input action. |
 
@@ -168,6 +172,70 @@ entries and any folder containing a `.gdignore`. Symlinked folders are
 followed.
 
 Errors: `INVALID_PATH`, `NOT_FOUND` when the directory does not exist.
+
+### `godot_project_get_setting` and `godot_project_list_settings`
+
+| Tool | Param | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `get_setting` | `name` | string | required | `section/key`, as the Project Settings dialog shows it. |
+| `list_settings` | `prefix` | string | `""` | Name prefix such as `display/` or `input/`. |
+| `list_settings` | `modified_only` | bool | false | Only settings that differ from their default. |
+
+A setting is `{name, value, default?, modified}`. `default` is Godot's
+initial value and is absent for a custom setting, which always counts
+as modified. `list_settings` returns `prefix`, `settings`, `total` and
+`truncated` (at most 500 are returned). An empty prefix with
+`modified_only` lists everything `project.godot` overrides. Errors:
+`NOT_FOUND` for an unknown name.
+
+### `godot_project_set_setting`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | required | `section/key`. A custom setting uses its own section, such as `game/start_level`. |
+| `value` | any | required | The new value; tagged Variants decode. `null` removes a custom setting. |
+| `confirm` | bool | false | Must be `true`; the server refuses with `DESTRUCTIVE_CONFIRM` otherwise, before contacting the editor. |
+
+Sets the value, saves `project.godot` and records a global-history undo
+step (decision 026), so `godot_editor_undo` restores the previous value
+and the file. An existing setting keeps its type: a string for an int is
+refused, and an integral number is coerced to int where the setting
+holds one. A whole number for a new custom setting is stored as an int.
+Returns `name`, `value`, `previous`, `removed`, `created`, `saved`.
+Errors: `DESTRUCTIVE_CONFIRM`, `GODOT_ERROR` for a name without a
+section, a type mismatch or a failed save, `NOT_FOUND` when removing a
+setting that does not exist. A running game keeps the settings it
+started with.
+
+### `godot_input_list_actions`, `godot_input_set_action` and `godot_input_remove_action`
+
+| Tool | Param | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `list_actions` | `include_builtin` | bool | false | Also list Godot's `ui_*` actions. |
+| `set_action` | `name` | string | required | Action name, such as `jump`. |
+| `set_action` | `events` | array, 1..32 | required | Bindings, below. |
+| `set_action` | `deadzone` | float, 0..1 | current or 0.2 | Analog deadzone. |
+| `set_action` | `mode` | `replace`, `append` | `replace` | Replace the bindings or add to them. |
+| `remove_action` | `name` | string | required | A custom action; `ui_*` actions are refused. |
+
+Bindings:
+
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `key` | `key`, `physical?` (default true), `modifiers?` `{shift, ctrl, alt, meta}` | A key by Godot name (`A`, `Space`, `Left`, `F1`). Physical binds the key's position, as the Input Map editor does by default. |
+| `mouse_button` | `button` | `left`, `right`, `middle`, `wheel_up`, `wheel_down`, `wheel_left`, `wheel_right`, `xbutton1`, `xbutton2`, or an index. |
+| `joypad_button` | `button` | `a`, `b`, `x`, `y`, `back`, `guide`, `start`, `left_stick`, `right_stick`, `left_shoulder`, `right_shoulder`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `misc1`, `paddle1`..`paddle4`, `touchpad`, or an index. |
+| `joypad_motion` | `axis`, `axis_value?` (default 1, not 0) | `left_x`, `left_y`, `right_x`, `right_y`, `trigger_left`, `trigger_right`, or an index. |
+
+An action is `{name, builtin, deadzone, events, modified}` and
+`list_actions` returns `actions` and `count`. `set_action` and
+`remove_action` write the `input/<name>` setting, save `project.godot`
+and record an undo step; `set_action` returns the action plus `created`
+and `saved`, `remove_action` returns `name`, `removed`, `saved`. New
+bindings are for every device, as the editor makes them. A game must be
+launched after the change to know a new action. Errors: `GODOT_ERROR`
+naming the event index for a bad binding, for an empty binding list or
+for removing a built-in action; `NOT_FOUND` for a missing action.
 
 ### `godot_script_read`
 
@@ -824,4 +892,6 @@ file is not a script or there is no script to detach.
 Require `confirm: true` and Claude should ask the user before calling unless
 the user already asked for the change:
 `godot_node_delete`, `godot_project_set_setting`, `godot_game_eval`,
-any future tool that deletes files.
+any future tool that deletes files. The input map tools write
+`project.godot` too but touch only their own `input/<name>` key and are
+undoable, so they need no confirmation (decision 026).

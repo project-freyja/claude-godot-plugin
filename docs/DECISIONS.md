@@ -455,3 +455,29 @@ wrong argument list is reported by Godot on stderr, not by the tool.
 The Phase 4 exit test reads its verdict from screenshot pixels with a
 small PNG decoder in the test helpers, so the test needs no image
 dependency.
+
+## 026. 2026-12-31. Project settings are undo steps that save at once; the input map needs no confirmation
+
+**Context.** `ProjectSettings.set_setting` changes only memory until
+`ProjectSettings.save()` rewrites `project.godot`, and CLAUDE.md says to
+ask before changing that file. Phase 5 wants settings and input actions
+editable, and its exit test creates an action.
+
+**Decision.** Every settings write (`set_setting`, `set_action`,
+`remove_action`) is one global-history undo step whose do and undo both
+set the value and save, so Ctrl+Z restores the file as well as the
+value. `godot_project_set_setting` keeps the planned `confirm: true`
+gate, since it can change anything: the main scene, the renderer, the
+autoloads. The input map tools write only their own `input/<name>` key,
+cannot remove a built-in `ui_*` action and are undoable, so they need
+no gate: a Claude asked to "add a jump action" should just do it.
+Settings are read through `ProjectSettings.get_property_list`, so
+built-in defaults appear alongside overrides, and a setting's default
+comes from `property_get_revert`.
+
+**Consequences.** Saving on every write keeps the file and the editor's
+dialog in step and costs a file write per call. The save rewrites
+`project.godot` in Godot's own layout; a hand-formatted file loses its
+formatting on the first write, as it would through the editor. The
+sandbox fixture round-trips byte-identical. A running game sees none of
+it until relaunched.
