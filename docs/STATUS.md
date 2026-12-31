@@ -53,6 +53,12 @@ even after undo removed it or the user edited it externally. Fixed by
 reloading from disk (decision 015 addendum); the integration suite checks
 that a scene save after undo does not recreate the file.
 
+Observed: `sandbox/scenes/main.tscn` is a fixture the suites save and must
+leave byte-identical. In session 5 an exit-test run killed mid-way left
+its scene open across editor restarts, and a later save wrote the
+Background rect as 2620x2700. Full live and headless runs on the restored
+file change nothing. Check `git status` for it after an interrupted run.
+
 Observed: a GDScript runtime error inside a handler made it return null,
 which the dispatcher used to answer as `{}` with `ok: true`. It now answers
 `INTERNAL_ERROR` and points at `godot_editor_get_log`.
