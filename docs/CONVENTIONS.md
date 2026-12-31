@@ -127,6 +127,14 @@ a message when the editor is up but another scene is current. Set
 
 `GODOT_MCP_DEBUG_LSP=1` makes the server log every language-server frame
 to stderr and makes the integration helper show the server's stderr.
+`GODOT_MCP_TRACE=1` makes the integration helper print each tool call as it
+is made, which finds the call a hung run is stuck on.
+
+Give every `assert.ok` a message. Without one, Node re-reads the test
+source to print the failed expression, and under `tsx` that lookup never
+returns when the expression contains an `await`, so the run hangs instead
+of failing. Prefer `assert.equal`, `assert.match` or `assert.deepEqual`,
+which print both values.
 
 Every tool gets integration tests for its happy path, each param, and each
 documented error code. GDScript helpers that do not need the editor get a

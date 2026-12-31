@@ -12,12 +12,15 @@ tested. Phase 2, Change the project, is under way: `godot_script_write`
 `godot_editor_undo` / `godot_editor_redo`, which drive the editor's own
 Undo and Redo menu items (decision 016), and the node mutations
 `godot_node_create`, `set_property`, `move` and `delete`, built from the
-Scene dock's undo recipes (decision 017), and `godot_node_list_signals`,
+Scene dock's undo recipes (decision 017), `godot_node_list_signals`,
 `connect_signal` and `attach_script`, where creating a script or a method
-stub shares the undo step with the node change (decision 018). The
-integration suite proves that eight node edits undo back to the saved tree
-exactly and leave the scene marked clean, and that attaching a new script
-and connecting two signals with stubs undo to a clean tree and no file.
+stub shares the undo step with the node change (decision 018), and
+`godot_scene_create`, `instantiate`, `close` and
+`godot_editor_select_nodes` (decision 019). Phase 2 is complete: its exit
+test is an integration test that creates a scene, adds three nodes,
+instances main.tscn, attaches a new script, connects a signal with a
+created stub, selects nodes, saves, then undoes six steps back to the bare
+root with the script file gone, and closes the tab.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -76,25 +79,25 @@ integration suite and confirm from a fresh session.
   `godot_scene_open`, `godot_scene_save`, `godot_editor_undo`,
   `godot_editor_redo`, `godot_node_create`, `godot_node_set_property`,
   `godot_node_move`, `godot_node_delete`, `godot_node_list_signals`,
-  `godot_node_connect_signal`, `godot_node_attach_script` (2026-12-31)
+  `godot_node_connect_signal`, `godot_node_attach_script`,
+  `godot_scene_create`, `godot_scene_instantiate`, `godot_scene_close`,
+  `godot_editor_select_nodes` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
 ## In progress
 
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
-undo and redo, node create, set_property, move, delete, list_signals,
-connect_signal and attach_script. Next: scene create and instantiate, then
-select_nodes, which completes Phase 2.
+undo and redo, every node tool, scene create, instantiate and close, and
+select_nodes. Phase 2 is done; Phase 3 (run the game, runtime bridge) is
+next.
 
 ## Next up
 
-1. `godot_scene_create` and `godot_scene_instantiate`, which complete
-   Phase 2's exit test: build a scene from a description, attach a script,
-   Ctrl+Z each step
-2. `godot_editor_select_nodes`
-3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
-4. Consider a short connect retry in `BridgeClient` so a ping during editor
+1. Phase 3: `godot_run_start`, `godot_run_stop` and the runtime side of
+   the bridge (an autoload in the running game), per `docs/PROJECT_PLAN.md`
+2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
+3. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

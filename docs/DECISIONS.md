@@ -299,3 +299,21 @@ step lives in the scene's history, so it is undoable only while that scene
 is the current one, which matches the editor's own attach-script action.
 Redo re-creates the file from the text captured at the time, and redoing
 the connect re-appends the stub, so a redo chain reproduces the file.
+
+## 019. 2026-12-31. Creating a scene file and selecting nodes are not undo steps
+
+**Context.** `godot_scene_create` writes a new `.tscn` and opens it;
+`godot_editor_select_nodes` changes the Scene dock selection. Every other
+mutation is an `EditorUndoRedoManager` action (decision 015).
+
+**Decision.** Neither is an undo step. The editor itself does not record
+Scene > New Scene or saving a new file in any history, and a selection
+change is editor state, not project state. A created scene has no history
+until nodes are added, so there is nothing for Ctrl+Z to revert; the user
+closes the tab and deletes the file, as they would for a scene they made
+by hand. `godot_scene_create` refuses to overwrite, so it can never
+destroy work. `godot_scene_instantiate` is a normal scene-history action.
+
+**Consequences.** The Phase 2 exit test shows a built scene undoing back
+to its bare root, not to no file. Tools that only change what the user is
+looking at (select, future focus or tab switching) follow the same rule.

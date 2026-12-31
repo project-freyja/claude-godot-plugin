@@ -30,7 +30,10 @@ export async function startServer(): Promise<Client> {
 
 /** Calls a tool and parses the single JSON text block every tool returns. */
 export async function callTool(client: Client, name: string, args: Json = {}): Promise<ToolCall> {
+  // GODOT_MCP_TRACE=1 prints every call before it is made, to find a hang.
+  if (process.env["GODOT_MCP_TRACE"] === "1") console.error(`>> ${name} ${JSON.stringify(args)}`);
   const res = await client.callTool({ name, arguments: args });
+  if (process.env["GODOT_MCP_TRACE"] === "1") console.error(`<< ${name} ${res.isError === true ? "error" : "ok"}`);
   const content = res.content as Array<{ type: string; text?: string }>;
   const text = content[0]?.text;
   if (content.length !== 1 || text === undefined) {

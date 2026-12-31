@@ -74,4 +74,23 @@ export function registerEditorTools(server: McpServer, bridge: BridgeClient): vo
     },
     (params) => forward(bridge, "editor.redo", params),
   );
+
+  server.registerTool(
+    "godot_editor_select_nodes",
+    {
+      title: "Select nodes in the editor",
+      description:
+        "Selects nodes in the Scene dock and shows the first in the inspector, so the user sees " +
+        "what Claude is talking about. An empty list clears the selection; without paths the " +
+        "current selection is reported unchanged. Not an undo step. Returns selected (paths) and " +
+        "missing (paths that matched no node).",
+      inputSchema: {
+        paths: z
+          .array(z.string())
+          .optional()
+          .describe("Node paths relative to the scene root. Omit to only read the selection."),
+      },
+    },
+    (params) => forward(bridge, "editor.select_nodes", params),
+  );
 }

@@ -55,6 +55,10 @@ const calls = [
   ["godot_node_list_signals", { path: "Player" }],
   ["godot_node_connect_signal", { path: "Player", signal: "nope", target: "." }, true],
   ["godot_node_attach_script", { path: "Player", script: "scenes/main.tscn" }, true],
+  ["godot_editor_select_nodes", {}],
+  ["godot_scene_create", { path: "scenes/main.tscn" }, true],
+  ["godot_scene_instantiate", { scene: "scenes/main.tscn" }, true],
+  ["godot_scene_close", { path: "scenes/missing.tscn" }, true],
 ];
 
 let failed = false;

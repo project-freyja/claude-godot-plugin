@@ -15,6 +15,7 @@ func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("editor.get_log", _get_log)
 	dispatcher.register("editor.undo", _undo)
 	dispatcher.register("editor.redo", _redo)
+	dispatcher.register("editor.select_nodes", _select_nodes)
 
 
 ## Last N lines of the Output panel. The panel's text is read from the
@@ -188,3 +189,34 @@ func _item_with_shortcut(menu: PopupMenu, shortcut_name: String) -> int:
 		if shortcut != null and shortcut.resource_name == shortcut_name:
 			return i
 	return -1
+
+
+## Sets the editor's selection (Scene dock and inspector) so the user sees
+## what Claude is pointing at. Without paths, reports the selection.
+## Selection is editor state, not a project change, so no undo step.
+func _select_nodes(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var scene_root: Node = EditedScene.root()
+	if scene_root == null:
+		return Dispatcher.make_error(
+			Dispatcher.NOT_FOUND, "No scene is open in the editor", "Call godot_scene_open first.")
+	var selection: EditorSelection = EditorInterface.get_selection()
+	var missing: Array = []
+	if params.has("paths"):
+		var raw: Variant = params["paths"]
+		if not (raw is Array):
+			return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "paths must be an array of node paths")
+		# The Scene dock listens to selection_changed and pushes the node, or a
+		# MultiNodeEdit, to the inspector itself. EditorInterface.edit_node
+		# would collapse the selection back to one node.
+		selection.clear()
+		for item: Variant in raw:
+			var node: Node = EditedScene.find(str(item))
+			if node == null:
+				missing.append(str(item))
+				continue
+			selection.add_node(node)
+	var selected: Array = []
+	for node: Node in selection.get_selected_nodes():
+		if node == scene_root or scene_root.is_ancestor_of(node):
+			selected.append(String(scene_root.get_path_to(node)))
+	return {"selected": selected, "missing": missing}

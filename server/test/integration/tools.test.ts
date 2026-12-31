@@ -14,6 +14,9 @@ const EXPECTED_TOOLS = [
   "godot_scene_get_tree",
   "godot_scene_open",
   "godot_scene_save",
+  "godot_scene_create",
+  "godot_scene_instantiate",
+  "godot_scene_close",
   "godot_node_get_properties",
   "godot_node_create",
   "godot_node_set_property",
@@ -29,6 +32,7 @@ const EXPECTED_TOOLS = [
   "godot_editor_get_log",
   "godot_editor_undo",
   "godot_editor_redo",
+  "godot_editor_select_nodes",
 ];
 
 let editor: EditorHandle | null = null;
@@ -483,7 +487,7 @@ describe("signals and scripts", () => {
     const signals = asArray(body["signals"], "signals").map((s) => asRecord(s, "s"));
     const guiInput = signals.find((s) => s["name"] === "gui_input");
     assert.deepEqual(guiInput, { name: "gui_input", args: [{ name: "event", type: "InputEvent" }], declared_in: "Control" });
-    assert.ok(signals.some((s) => s["name"] === "ready" && s["declared_in"] === "Node"));
+    assert.ok(signals.some((s) => s["name"] === "ready" && s["declared_in"] === "Node"), "ready comes from Node");
     assert.deepEqual(body["connections"], []);
     assert.deepEqual(body["incoming"], []);
     expectError(await callTool(client, "godot_node_list_signals", { path: "Missing" }), "NOT_FOUND", "missing");
@@ -583,9 +587,124 @@ describe("signals and scripts", () => {
     assert.deepEqual(undo["unsaved_scenes"], []);
 
     expectOk(await callTool(client, "godot_editor_redo", { steps: 6 }), "redo");
-    assert.ok((await readFile(scriptAbs, "utf8")).includes("_on_input"), "redo recreates the script with both stubs");
+    const redone = await readFile(scriptAbs, "utf8");
+    assert.ok(redone.includes("_on_input"), "redo recreates the script with both stubs");
     expectOk(await callTool(client, "godot_editor_undo", { steps: 6 }), "undo again");
     assert.equal(await treeText(), before);
+  });
+});
+
+describe("phase 2 exit test: build a scene from scratch and undo every step", () => {
+  // The Phase 2 "done when" from docs/PROJECT_PLAN.md: Claude builds a new scene from a
+  // description, attaches a script, and the user can Ctrl+Z each step.
+  const sceneRes = "res://scenes/_claude_exit_test.tscn";
+  const sceneAbs = path.join(sandboxPath, "scenes", "_claude_exit_test.tscn");
+  const scriptRes = "res://scripts/_claude_exit_test.gd";
+  const scriptAbs = path.join(sandboxPath, "scripts", "_claude_exit_test.gd");
+
+  after(async () => {
+    if (client) {
+      const open = await callTool(client, "godot_scene_list_open");
+      if (asArray(open.body["scenes"] ?? [], "scenes").includes(sceneRes)) {
+        await callTool(client, "godot_scene_close", { path: sceneRes, discard_changes: true });
+      }
+      await callTool(client, "godot_scene_open", { path: "res://scenes/main.tscn" });
+    }
+    for (const f of [sceneAbs, scriptAbs, scriptAbs + ".uid"]) await rm(f, { force: true });
+  });
+
+  test("create, build, attach, connect, select, save, undo all, close", async (t) => {
+    if (!needsEditor(t)) return;
+    const created = expectOk(
+      await callTool(client, "godot_scene_create", { path: "scenes/_claude_exit_test.tscn", root_type: "Node2D", root_name: "Arena" }),
+      "create scene",
+    );
+    assert.equal(created["path"], sceneRes);
+    assert.deepEqual(created["root"], { name: "Arena", type: "Node2D" });
+    assert.equal(created["opened"], true);
+    assert.equal(created["current"], sceneRes);
+    const sceneText = await readFile(sceneAbs, "utf8");
+    assert.match(sceneText, /\[node name="Arena" type="Node2D"/, sceneText);
+    expectError(await callTool(client, "godot_scene_create", { path: "scenes/_claude_exit_test.tscn" }), "GODOT_ERROR", "exists");
+    expectError(await callTool(client, "godot_scene_create", { path: "scenes/x.gd" }), "INVALID_PATH", "not a scene");
+    expectError(await callTool(client, "godot_scene_create", { path: "scenes/_x.tscn", root_type: "Nope" }), "GODOT_ERROR", "class");
+
+    const empty = JSON.stringify((await callTool(client, "godot_scene_get_tree", { include_properties: true })).body);
+
+    // "An arena with a background, a player sprite at the center and a label; the main
+    // sandbox scene embedded as a sub-scene; a script on the root that reacts to the label."
+    expectOk(await callTool(client, "godot_node_create", { type: "ColorRect", name: "Background", properties: { color: "202830", size: [960, 540] } }), "bg");
+    expectOk(await callTool(client, "godot_node_create", { type: "Sprite2D", name: "Player", properties: { position: [480, 270] } }), "player");
+    expectOk(await callTool(client, "godot_node_create", { type: "Label", name: "Score", properties: { text: "0" } }), "label");
+    const inst = expectOk(
+      await callTool(client, "godot_scene_instantiate", { scene: "scenes/main.tscn", name: "Embedded", properties: { position: [10, 20] } }),
+      "instantiate",
+    );
+    assert.equal(inst["path"], "Embedded");
+    assert.equal(inst["instance"], "res://scenes/main.tscn");
+    assert.equal(inst["type"], "Node2D");
+    assert.equal(inst["children"], 3);
+    const tree = expectOk(await callTool(client, "godot_scene_get_tree", { root: "Embedded", depth: 1 }), "instance tree");
+    const root = asRecord(tree["root"], "root");
+    assert.equal(root["instance"], "res://scenes/main.tscn");
+    assert.equal(root["instanced_children"], 3, "nodes inside an instance are counted, not listed");
+    expectError(await callTool(client, "godot_scene_instantiate", { scene: "scenes/_claude_exit_test.tscn" }), "GODOT_ERROR", "cyclic");
+    expectError(await callTool(client, "godot_scene_instantiate", { scene: "scenes/missing.tscn" }), "NOT_FOUND", "missing");
+    expectError(await callTool(client, "godot_scene_instantiate", { scene: "scripts/main.gd" }), "INVALID_PATH", "not a scene");
+
+    const attached = expectOk(await callTool(client, "godot_node_attach_script", { path: ".", script: "scripts/_claude_exit_test.gd" }), "attach");
+    assert.equal(attached["created"], true);
+    const connected = expectOk(
+      await callTool(client, "godot_node_connect_signal", { path: "Score", signal: "resized", target: ".", create_method: true }),
+      "connect",
+    );
+    assert.equal(connected["method"], "_on_score_resized");
+    assert.equal(asRecord(connected["diagnostics"], "d")["error_count"], 0);
+
+    const selected = expectOk(await callTool(client, "godot_editor_select_nodes", { paths: ["Player", "Score", "Nope"] }), "select");
+    assert.deepEqual(selected["selected"], ["Player", "Score"]);
+    assert.deepEqual(selected["missing"], ["Nope"]);
+    const read = expectOk(await callTool(client, "godot_editor_select_nodes", {}), "read selection");
+    assert.deepEqual(read["selected"], ["Player", "Score"]);
+    const cleared = expectOk(await callTool(client, "godot_editor_select_nodes", { paths: [] }), "clear");
+    assert.deepEqual(cleared["selected"], []);
+
+    const saved = expectOk(await callTool(client, "godot_scene_save", {}), "save");
+    assert.equal(saved["path"], sceneRes);
+    assert.equal(saved["was_unsaved"], true);
+    const onDisk = await readFile(sceneAbs, "utf8");
+    assert.ok(onDisk.includes('instance=ExtResource('), "the embedded scene is stored as an instance");
+    assert.ok(onDisk.includes('[connection signal="resized" from="Score" to="." method="_on_score_resized"]'), onDisk);
+    assert.ok(onDisk.includes("_claude_exit_test.gd"), "the script is referenced");
+
+    // The user presses Ctrl+Z six times: connect, attach, instance, label, player, background.
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 10 }), "undo all");
+    assert.equal(undo["performed"], 6, "exactly the six steps Claude took; the scene creation itself is a file, not a step");
+    assert.deepEqual(
+      asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]),
+      [
+        "Claude: connect resized to _on_score_resized",
+        "Claude: attach new _claude_exit_test.gd to Arena",
+        "Claude: instance main.tscn",
+        "Claude: create Score",
+        "Claude: create Player",
+        "Claude: create Background",
+      ],
+    );
+    assert.equal(undo["has_undo"], false);
+    assert.equal(JSON.stringify((await callTool(client, "godot_scene_get_tree", { include_properties: true })).body), empty, "back to the bare root");
+    assert.equal(await readFile(scriptAbs, "utf8").then(() => true, () => false), false, "the script file is gone again");
+    assert.deepEqual(undo["unsaved_scenes"], [sceneRes], "undone past the save, so the scene is dirty");
+
+    const refused = expectError(await callTool(client, "godot_scene_close", {}), "GODOT_ERROR", "unsaved close");
+    assert.match(String(refused["hint"]), /godot_scene_save/);
+    expectOk(await callTool(client, "godot_scene_save", {}), "save the bare scene");
+    const closed = expectOk(await callTool(client, "godot_scene_close", {}), "close");
+    assert.equal(closed["path"], sceneRes);
+    assert.equal(closed["closed"], true);
+    assert.equal(closed["discarded"], false);
+    assert.ok(!asArray(closed["scenes"], "scenes").includes(sceneRes), "the tab is gone");
+    expectError(await callTool(client, "godot_scene_close", { path: sceneRes }), "NOT_FOUND", "already closed");
   });
 });
 

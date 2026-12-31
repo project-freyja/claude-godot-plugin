@@ -92,4 +92,62 @@ export function registerSceneTools(server: McpServer, bridge: BridgeClient): voi
     },
     (params) => forward(bridge, "scene.save", params),
   );
+
+  server.registerTool(
+    "godot_scene_create",
+    {
+      title: "Create a new scene file",
+      description:
+        "Creates a new .tscn with a single root node and, by default, opens it as the current " +
+        "scene so the node tools can build it up. Refuses to overwrite an existing file. Not an " +
+        "undo step, like saving a new scene from the editor; the nodes added afterwards are. " +
+        "Returns path, root {name, type}, opened and current.",
+      inputSchema: {
+        path: z.string().describe("The new scene file, as res://scenes/enemy.tscn or scenes/enemy.tscn. Folders are created."),
+        root_type: z.string().optional().describe("Root node class. Default Node2D."),
+        root_name: z.string().optional().describe("Root node name. Default: the file name in PascalCase."),
+        open: z.boolean().optional().describe("Open it in the editor and make it current. Default true."),
+      },
+    },
+    (params) => forward(bridge, "scene.create", params),
+  );
+
+  server.registerTool(
+    "godot_scene_instantiate",
+    {
+      title: "Instance a scene under a node",
+      description:
+        "Instances a saved .tscn under a parent in the edited scene, as one undo step. Optional " +
+        "name, properties applied to the instance root (position, for example) and index among " +
+        "siblings. Returns the instance's path, name, type, parent, index and child count. Nodes " +
+        "inside the instance belong to it and are counted, not editable here.",
+      inputSchema: {
+        scene: z.string().describe("The scene file to instance, res:// or project-relative."),
+        parent: z.string().optional().describe("Parent node path. Default: the scene root."),
+        name: z.string().optional().describe("Name for the instance. Default: the scene's root name."),
+        properties: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Properties to set on the instance root, same encoding as godot_node_set_property."),
+        index: z.number().int().min(0).optional().describe("Position among the parent's children. Default: last."),
+      },
+    },
+    (params) => forward(bridge, "scene.instantiate", params),
+  );
+
+  server.registerTool(
+    "godot_scene_close",
+    {
+      title: "Close a scene tab",
+      description:
+        "Closes an open scene in the editor, the current one by default. A scene with unsaved " +
+        "changes is refused unless discard_changes is true, in which case it is reloaded from disk " +
+        "first; prefer godot_scene_save. Returns path, closed, discarded, current and the open scenes.",
+      inputSchema: {
+        path: z.string().optional().describe("An open scene to close. Default: the current scene."),
+        discard_changes: z.boolean().optional().describe("Drop unsaved changes instead of refusing. Default false."),
+      },
+    },
+    (params) => forward(bridge, "scene.close", params),
+  );
 }

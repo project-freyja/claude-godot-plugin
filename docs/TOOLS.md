@@ -70,8 +70,9 @@ All tools return `{ ok: true, ...result }` or
 | `godot_scene_open` | done | Open a `.tscn` or `.scn` in an editor tab and make it current. Params: `path`. See details below. |
 | `godot_scene_get_tree` | done | Node tree of the edited scene as JSON. Params: `root` (NodePath), `depth`, `include_properties`. See details below. |
 | `godot_scene_save` | done | Save the current scene, a named open scene, or all open scenes. Params: `path`, `all`. See details below. |
-| `godot_scene_create` | planned | New scene with a root node type, saved to a path. |
-| `godot_scene_instantiate` | planned | Instance a PackedScene under a parent node. |
+| `godot_scene_create` | done | Create a new `.tscn` with one root node and open it. Params: `path`, `root_type`, `root_name`, `open`. See details below. |
+| `godot_scene_instantiate` | done | Instance a saved scene under a node, as one undo step. Params: `scene`, `parent`, `name`, `properties`, `index`. See details below. |
+| `godot_scene_close` | done | Close an open scene tab; refuses unsaved changes unless `discard_changes`. Params: `path`, `discard_changes`. See details below. |
 
 ### node
 
@@ -111,7 +112,7 @@ All tools return `{ ok: true, ...result }` or
 | --- | --- | --- |
 | `godot_editor_get_log` | done | Last N lines of the editor Output panel, falling back to the bridge's own log. Params: `count`, `source`. See details below. |
 | `godot_editor_capture_viewport` | planned | Screenshot of the 2D or 3D editor viewport. |
-| `godot_editor_select_nodes` | planned | Set editor selection, so the user sees what Claude is pointing at. |
+| `godot_editor_select_nodes` | done | Select nodes in the Scene dock and inspector, or read the selection. Params: `paths`. See details below. |
 | `godot_editor_undo` / `godot_editor_redo` | done | Step the editor's undo history, as Ctrl+Z does. Params: `steps`. See details below. |
 
 ### run
@@ -301,6 +302,22 @@ Returns `requested`, `performed` (how many steps ran), `actions` (one
 Errors: `GODOT_ERROR` when the editor's Scene menu cannot be found, which
 means an editor build that lays out its menus differently from Godot 4.7.
 
+
+### `godot_editor_select_nodes`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `paths` | string[] | omitted | Nodes to select, relative to the scene root. Omit to read the selection; `[]` clears it. |
+
+Sets the editor selection, which the Scene dock and the inspector follow
+(one node, or a multi-node edit for several). Selection is editor state,
+not a project change, so no undo step. Returns `selected` (the paths now
+selected, in the edited scene) and `missing` (requested paths that matched
+no node).
+
+Errors: `NOT_FOUND` when no scene is open; `GODOT_ERROR` when `paths` is
+not an array.
+
 ### `godot_scene_list_open`
 
 No params. Returns `scenes` (res:// paths of open tabs) and `current` (the
@@ -375,6 +392,61 @@ Errors: `NOT_FOUND` when no scene is open or `path` is not an open scene
 (call `godot_scene_open` first), `INVALID_PATH`, `GODOT_ERROR` when the
 current scene has never been saved (it has no path and the bridge does not
 show the Save As dialog) or the save failed.
+
+
+### `godot_scene_create`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The new file, res:// or project-relative, `.tscn` or `.scn`. Missing folders are created. |
+| `root_type` | string | `Node2D` | Class of the single root node. |
+| `root_name` | string | file name in PascalCase | Name of the root node. |
+| `open` | bool | true | Open the scene in the editor and make it current. |
+
+Writes a scene with one root node and refuses to overwrite anything.
+Creating the file is not an undo step, like saving a new scene from the
+editor (decision 019); the nodes added to it afterwards are. Returns
+`path`, `root {name, type}`, `opened` and `current`.
+
+Errors: `INVALID_PATH` for non-scene paths, paths outside the project or
+inside the bridge; `GODOT_ERROR` when the file exists, the class is unknown
+or abstract, or the save fails.
+
+### `godot_scene_instantiate`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `scene` | string | required | The `.tscn` or `.scn` to instance. |
+| `parent` | string | `.` | Parent node in the edited scene. |
+| `name` | string | the scene's root name | Name of the instance; Godot makes it unique. |
+| `properties` | object | `{}` | Properties set on the instance root, as `godot_node_set_property` encodes them. |
+| `index` | int | last | Position among the parent's children. |
+
+One undo step, built like the Scene dock's instance action: `add_child`,
+`set_owner`, `move_child`, undo `remove_child`. The instance's own nodes
+belong to it and are not editable or listed here; `godot_scene_get_tree`
+shows `instance` and `instanced_children` on it. Returns `path`, `name`,
+`type`, `instance` (the file), `parent`, `index`, `children`,
+`properties_set` and `renamed`.
+
+Errors: `INVALID_PATH` for a non-scene path; `NOT_FOUND` for the file,
+the parent, or when no scene is open; `GODOT_ERROR` when the scene would
+contain itself, fails to load, or a property does not coerce.
+
+### `godot_scene_close`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | the current scene | An open scene to close. |
+| `discard_changes` | bool | false | Drop unsaved changes instead of refusing. |
+
+Closes the tab. With unsaved changes and no `discard_changes` the call
+fails with a hint to save; with it, the scene is reloaded from disk first
+so the editor shows no prompt. Returns `path`, `closed`, `discarded`,
+`current` and `scenes` (the tabs left open).
+
+Errors: `NOT_FOUND` when the scene is not open; `GODOT_ERROR` for unsaved
+changes, or a scene that was never saved.
 
 ### `godot_node_get_properties`
 
