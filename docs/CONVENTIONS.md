@@ -125,6 +125,10 @@ The integration suite reuses an editor that is already serving the sandbox
 a message when the editor is up but another scene is current. Set
 `GODOT_BIN` if Godot is not at `/Applications/Godot.app`.
 
+The server itself takes `--godot <path>` or `GODOT_BIN` for the binary
+`godot_run_start` launches; without either it uses the executable the
+editor reports over the bridge.
+
 `GODOT_MCP_DEBUG_LSP=1` makes the server log every language-server frame
 to stderr and makes the integration helper show the server's stderr.
 `GODOT_MCP_TRACE=1` makes the integration helper print each tool call as it

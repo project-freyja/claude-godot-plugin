@@ -33,6 +33,10 @@ const EXPECTED_TOOLS = [
   "godot_editor_undo",
   "godot_editor_redo",
   "godot_editor_select_nodes",
+  "godot_run_start",
+  "godot_run_stop",
+  "godot_run_status",
+  "godot_run_get_output",
 ];
 
 let editor: EditorHandle | null = null;
@@ -708,6 +712,120 @@ describe("phase 2 exit test: build a scene from scratch and undo every step", ()
   });
 });
 
+describe("run tools", () => {
+  const sceneRes = "res://scenes/_claude_crash_test.tscn";
+  const sceneAbs = path.join(sandboxPath, "scenes", "_claude_crash_test.tscn");
+  const scriptAbs = path.join(sandboxPath, "scripts", "_claude_crash_test.gd");
+
+  /** Polls godot_run_get_output until `done` accepts the body, or the game exits, or 15 s pass. */
+  async function waitForOutput(done: (body: Json) => boolean): Promise<Json> {
+    const deadline = Date.now() + 15_000;
+    let body: Json = {};
+    while (Date.now() < deadline) {
+      body = expectOk(await callTool(client, "godot_run_get_output", { count: 200 }), "output");
+      if (done(body) || body["running"] === false) return body;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return body;
+  }
+
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+      const open = await callTool(client, "godot_scene_list_open");
+      if (asArray(open.body["scenes"] ?? [], "scenes").includes(sceneRes)) {
+        await callTool(client, "godot_scene_close", { path: sceneRes, discard_changes: true });
+      }
+      await callTool(client, "godot_scene_open", { path: "res://scenes/main.tscn" });
+    }
+    for (const f of [sceneAbs, scriptAbs, scriptAbs + ".uid"]) await rm(f, { force: true });
+  });
+
+  test("status and stop with nothing running", async (t) => {
+    if (!needsEditor(t)) return;
+    const status = expectOk(await callTool(client, "godot_run_status"), "status");
+    assert.equal(status["running"], false);
+    expectError(await callTool(client, "godot_run_stop", {}), "NOT_FOUND", "nothing to stop");
+  });
+
+  test("start the main scene headless, read its output, follow with a cursor, stop", async (t) => {
+    if (!needsEditor(t)) return;
+    const started = expectOk(await callTool(client, "godot_run_start", { headless: true }), "start");
+    assert.equal(started["running"], true, JSON.stringify(started));
+    assert.equal(typeof started["pid"], "number");
+    assert.equal(started["scene"], null);
+    const command = asArray(started["command"], "command");
+    assert.ok(command.includes("--headless"), "headless flag passed");
+    assert.equal(command[command.length - 1], "--claude-bridge-port=6505");
+
+    expectError(await callTool(client, "godot_run_start", { headless: true }), "GODOT_ERROR", "second start");
+
+    const out = await waitForOutput((b) => asArray(b["lines"], "lines").some((l) => asRecord(l, "l")["text"] === "sandbox: ready"));
+    const texts = asArray(out["lines"], "lines").map((l) => asRecord(l, "l"));
+    assert.ok(texts.some((l) => l["text"] === "sandbox: ready" && l["stream"] === "stdout"), JSON.stringify(out));
+    assert.deepEqual(out["errors"], []);
+    assert.equal(out["running"], true);
+
+    const next = Number(out["next"]);
+    const follow = expectOk(await callTool(client, "godot_run_get_output", { after: next }), "follow");
+    assert.deepEqual(follow["lines"], []);
+    assert.equal(follow["next"], next);
+    assert.equal(follow["more"], false);
+
+    const status = expectOk(await callTool(client, "godot_run_status"), "status");
+    assert.equal(status["running"], true);
+    assert.equal(status["pid"], started["pid"]);
+    assert.equal(typeof status["uptime_ms"], "number");
+
+    const stopped = expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+    assert.equal(stopped["stopped"], true);
+    assert.equal(stopped["signal"], "SIGTERM");
+    const afterStop = expectOk(await callTool(client, "godot_run_status"), "status after");
+    assert.equal(afterStop["running"], false);
+    assert.equal(afterStop["signal"], "SIGTERM");
+    assert.equal(afterStop["uptime_ms"], null);
+    assert.equal(Number(afterStop["lines_total"]) >= 3, true);
+  });
+
+  test("a runtime error in a scene built through the tools comes back parsed", async (t) => {
+    if (!needsEditor(t)) return;
+    expectOk(await callTool(client, "godot_scene_create", { path: "scenes/_claude_crash_test.tscn", root_type: "Node2D", root_name: "Crash" }), "create");
+    const text = 'extends Node2D\n\n\nfunc _ready() -> void:\n\tprint("crash: about to fail")\n\tvar n: Node = get_node_or_null("Nope")\n\tn.get_name()\n';
+    const attached = expectOk(await callTool(client, "godot_node_attach_script", { path: ".", script: "scripts/_claude_crash_test.gd", text }), "attach");
+    assert.equal(asRecord(attached["diagnostics"], "d")["error_count"], 0, "the crash is a runtime error, not a parse error");
+    expectOk(await callTool(client, "godot_scene_save", {}), "save");
+
+    const started = expectOk(await callTool(client, "godot_run_start", { scene: "scenes/_claude_crash_test.tscn", headless: true }), "start");
+    assert.equal(started["scene"], sceneRes);
+    const out = await waitForOutput((b) => asArray(b["errors"], "errors").length > 0);
+    const errors = asArray(out["errors"], "errors").map((e) => asRecord(e, "e"));
+    assert.equal(errors.length, 1, JSON.stringify(out));
+    const error = errors[0]!;
+    assert.equal(error["kind"], "script_error");
+    assert.match(String(error["message"]), /get_name/);
+    assert.deepEqual(error["at"], { func: "_ready", file: "res://scripts/_claude_crash_test.gd", line: 7 });
+    assert.ok(asArray(error["detail"], "detail").some((d) => String(d).includes("_ready (res://scripts/_claude_crash_test.gd:7)")), "backtrace kept");
+    const printed = asArray(out["lines"], "lines").map((l) => asRecord(l, "l"));
+    assert.ok(printed.some((l) => l["text"] === "crash: about to fail"), "print before the error is there");
+
+    const stderrOnly = expectOk(await callTool(client, "godot_run_get_output", { stream: "stderr" }), "stderr only");
+    assert.ok(asArray(stderrOnly["lines"], "lines").every((l) => asRecord(l, "l")["stream"] === "stderr"), "filtered");
+
+    const stopped = expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+    assert.equal(stopped["errors_total"], 1);
+    expectOk(await callTool(client, "godot_scene_close", {}), "close the crash scene");
+  });
+
+  test("start refuses bad scene paths", async (t) => {
+    if (!needsEditor(t)) return;
+    expectError(await callTool(client, "godot_run_start", { scene: "scenes/missing.tscn" }), "NOT_FOUND", "missing");
+    expectError(await callTool(client, "godot_run_start", { scene: "scripts/main.gd" }), "INVALID_PATH", "not a scene");
+    expectError(await callTool(client, "godot_run_start", { scene: "../project.godot" }), "INVALID_PATH", "outside");
+    assert.equal(expectOk(await callTool(client, "godot_run_status"), "status")["running"], false);
+  });
+});
+
 describe("godot_script_read", () => {
   test("returns the exact file text and metadata", async (t) => {
     if (!needsEditor(t)) return;
@@ -1061,7 +1179,8 @@ describe("godot_editor_get_log", () => {
     const lines = asArray(body["lines"], "lines");
     assert.ok(["editor", "bridge"].includes(String(body["source"])));
     assert.ok(Number(body["total"]) >= lines.length);
-    assert.ok(lines.some((l) => String(l).includes("[claude_bridge] info: listening")), "bridge start is in the log");
+    // The suite's own hello is logged; the startup line may be gone, since Play clears the panel.
+    assert.ok(lines.some((l) => String(l).includes("[claude_bridge] info: client connected")), "the bridge's log reaches the Output panel");
 
     const one = expectOk(await callTool(client, "godot_editor_get_log", { count: 1 }), "one");
     assert.equal(asArray(one["lines"], "lines").length, 1);

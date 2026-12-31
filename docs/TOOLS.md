@@ -119,10 +119,10 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_run_start` | planned | Launch the project or a scene as a child process. Returns pid. |
-| `godot_run_stop` | planned | Kill the running game. |
-| `godot_run_get_output` | planned | Stdout, stderr and runtime errors since last call or last N lines. |
-| `godot_run_status` | planned | Running or not, uptime, runtime connected or not. |
+| `godot_run_start` | done | Launch the project or one scene as a child process of the server. Params: `scene`, `headless`, `args`. See details below. |
+| `godot_run_stop` | done | SIGTERM the running game, SIGKILL after a timeout. Params: `timeout_ms`. See details below. |
+| `godot_run_get_output` | done | Captured stdout and stderr, with Godot's errors parsed into blocks; tail or follow with a cursor. Params: `after`, `count`, `stream`. See details below. |
+| `godot_run_status` | done | Running or not, pid, scene, command, uptime, exit code, counts. See details below. |
 
 ### game (requires runtime connection)
 
@@ -317,6 +317,65 @@ no node).
 
 Errors: `NOT_FOUND` when no scene is open; `GODOT_ERROR` when `paths` is
 not an array.
+
+
+### `godot_run_start`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `scene` | string | the main scene | A saved scene to run, res:// or project-relative. |
+| `headless` | bool | false | Pass `--headless`: no window, no rendering; prints and errors still happen. |
+| `args` | string[] | `[]` | Extra engine arguments. |
+
+The server, not the editor, launches the game (decision 020): the editor's
+executable (`godot_ping` reports `executable_path`), or `GODOT_BIN` /
+`--godot <path>` when set, with `--path <project> [--headless] [scene]
+[args] -- --claude-bridge-port=<port>`. The user argument after `--` is
+reserved for the runtime autoload. One run at a time. The call waits
+about a second so a game that dies at once is reported in the same answer.
+Returns `running`, `pid`, `scene` (res:// or `null` for the main scene),
+`command`, `exit_code`, `signal`, `output` (the last 20 lines) and
+`errors` (as `godot_run_get_output` parses them).
+
+Errors: `GODOT_ERROR` when a game is already running; `INVALID_PATH` and
+`NOT_FOUND` for the scene (the game loads it from disk, so save first);
+`BRIDGE_DISCONNECTED` when no binary is configured and the editor is not
+there to ask.
+
+### `godot_run_stop`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `timeout_ms` | int, 100..30000 | 5000 | Wait this long after SIGTERM before SIGKILL. |
+
+Returns `stopped: true`, `pid`, `exit_code`, `signal`, `uptime_ms`,
+`lines_total` and `errors_total`. `NOT_FOUND` when nothing is running.
+
+### `godot_run_status`
+
+No params. Returns `running`, `pid`, `scene`, `command`, `started_at`
+(ISO 8601), `uptime_ms` (`null` once stopped), `exit_code`, `signal`,
+`lines_total` and `errors_total`. After a run ends the fields describe
+that last run until the next start.
+
+### `godot_run_get_output`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `after` | int | omitted | Only lines with `seq` greater than this; omit for the tail. |
+| `count` | int, 1..1000 | 100 | Most lines to return. |
+| `stream` | `stdout`, `stderr`, `all` | `all` | Filter. |
+
+Returns `lines` (`{seq, stream, text, t_ms}`, `t_ms` since the start),
+`errors`, `next` (pass as `after` to continue), `total` (lines captured
+so far), `dropped` (lines evicted before `after`; the buffer keeps the
+last 2000) and `more`. `errors` groups stderr into Godot's blocks:
+`{seq, kind, message, at: {func, file, line}, detail}`, where `kind` is
+`script_error`, `error`, `user_error`, `warning`, `script_warning`,
+`user_warning` or `shader_error`, `at` comes from the indented `at:` line
+and `detail` holds the rest of the block, such as the GDScript backtrace.
+They are parsed from the whole buffer without `after`, and from the lines
+after the cursor with it.
 
 ### `godot_scene_list_open`
 

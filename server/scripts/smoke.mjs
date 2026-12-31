@@ -59,6 +59,9 @@ const calls = [
   ["godot_scene_create", { path: "scenes/main.tscn" }, true],
   ["godot_scene_instantiate", { scene: "scenes/main.tscn" }, true],
   ["godot_scene_close", { path: "scenes/missing.tscn" }, true],
+  ["godot_run_status", {}],
+  ["godot_run_stop", {}, true],
+  ["godot_run_start", { scene: "scenes/missing.tscn" }, true],
 ];
 
 let failed = false;

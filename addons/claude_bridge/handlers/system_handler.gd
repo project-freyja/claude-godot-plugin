@@ -40,5 +40,6 @@ func _ping(_params: Dictionary, _conn: RefCounted) -> Dictionary:
 		"project_name": ProjectSettings.get_setting("application/config/name", ""),
 		"project_path": ProjectSettings.globalize_path("res://"),
 		"editor": Engine.is_editor_hint(),
+		"executable_path": OS.get_executable_path(),
 		"uptime_ms": Time.get_ticks_msec() - _started_at_ms,
 	}

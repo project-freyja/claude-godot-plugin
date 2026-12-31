@@ -10,6 +10,8 @@ export interface Config {
   readonly tokenPath: string;
   /** Port of the editor's GDScript language server (Editor Settings > Network). */
   readonly lspPort: number;
+  /** Godot executable for godot_run_start; when unset the editor's own executable is used. */
+  readonly godotBinary?: string | undefined;
 }
 
 function readArg(argv: readonly string[], flag: string): string | undefined {
@@ -29,6 +31,7 @@ export function loadConfig(argv: readonly string[] = process.argv.slice(2)): Con
     bridgePort,
     tokenPath: path.join(projectPath, ".godot", "claude_bridge", "token"),
     lspPort,
+    godotBinary: readArg(argv, "--godot") ?? process.env["GODOT_BIN"],
   };
 }
 

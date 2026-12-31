@@ -2,7 +2,7 @@
 
 Read this first. Update it at the end of every session.
 
-**Last updated:** 2026-12-31 (session 5)
+**Last updated:** 2026-12-31 (session 6)
 
 ## Where we are
 
@@ -21,6 +21,13 @@ test is an integration test that creates a scene, adds three nodes,
 instances main.tscn, attaches a new script, connects a signal with a
 created stub, selects nodes, saves, then undoes six steps back to the bare
 root with the script file gone, and closes the tab.
+
+Phase 3, Run and watch, is under way: `godot_run_start`, `stop`, `status`
+and `get_output` run the game as a child process of the server (decision
+020) with its stdout and stderr captured and Godot's error blocks parsed
+into `{kind, message, at: {file, line, func}, detail}`. The integration
+suite builds a crashing scene through the tools, runs it headless and
+reads the script error with its line and backtrace.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -87,21 +94,25 @@ integration suite and confirm from a fresh session.
   `godot_node_move`, `godot_node_delete`, `godot_node_list_signals`,
   `godot_node_connect_signal`, `godot_node_attach_script`,
   `godot_scene_create`, `godot_scene_instantiate`, `godot_scene_close`,
-  `godot_editor_select_nodes` (2026-12-31)
+  `godot_editor_select_nodes`, `godot_run_start`, `godot_run_stop`,
+  `godot_run_status`, `godot_run_get_output` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
 ## In progress
 
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
-undo and redo, every node tool, scene create, instantiate and close, and
-select_nodes. Phase 2 is done; Phase 3 (run the game, runtime bridge) is
-next.
+undo and redo, every node tool, scene create, instantiate and close,
+select_nodes, and the four run tools. Phase 2 is done; Phase 3 has process
+control and needs the runtime autoload next.
 
 ## Next up
 
-1. Phase 3: `godot_run_start`, `godot_run_stop` and the runtime side of
-   the bridge (an autoload in the running game), per `docs/PROJECT_PLAN.md`
+1. The runtime autoload (decision 004): registered by the plugin, connects
+   to the bridge as `role=runtime` when launched with
+   `--claude-bridge-port`, then `godot_game_get_tree`, `godot_game_get_node`
+   and `godot_game_capture_screenshot`; `godot_run_status` gains
+   `runtime_connected`
 2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
 3. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing

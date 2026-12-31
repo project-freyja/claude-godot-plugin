@@ -317,3 +317,26 @@ destroy work. `godot_scene_instantiate` is a normal scene-history action.
 **Consequences.** The Phase 2 exit test shows a built scene undoing back
 to its bare root, not to no file. Tools that only change what the user is
 looking at (select, future focus or tab switching) follow the same rule.
+
+## 020. 2026-12-31. The server launches the game, not the editor's Play button
+
+**Context.** `EditorInterface.play_main_scene()` runs the game under the
+editor's debugger: output lands in the Output panel, the debugger pauses
+the game on the first script error, and there is no pid or exit code to
+report. The alternative is a child process of the Node server.
+
+**Decision.** `godot_run_start` spawns Godot from the server with
+`--path <project>`, the scene, and `-- --claude-bridge-port=<port>` for
+the runtime autoload to find the bridge. The binary is the editor's own
+(`OS.get_executable_path()` over the bridge) unless `GODOT_BIN` or
+`--godot` says otherwise. The server keeps the last 2000 lines of stdout
+and stderr and parses Godot's error blocks (`SCRIPT ERROR:` headers with
+their `at:` and backtrace lines) into structured errors. One run at a
+time; the game dies with the server.
+
+**Consequences.** Full stdout and stderr, a pid, and a game that keeps
+running through its own errors, which is what an agent needs to read a
+stack trace and relaunch. No editor debugger: breakpoints, remote tree and
+live properties come from the runtime autoload (decision 004) instead.
+The game has no connection to the editor, so prints do not reach the
+Output panel; `godot_run_get_output` is the place to read them.
