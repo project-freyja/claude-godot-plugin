@@ -2,17 +2,20 @@
 
 Read this first. Update it at the end of every session.
 
-**Last updated:** 2026-12-31 (session 3)
+**Last updated:** 2026-12-31 (session 4)
 
 ## Where we are
 
 Phase 1, See the project, complete: all nine read-only tools work and are
 tested. Phase 2, Change the project, is under way: `godot_script_write`
-(one undo step, decision 015), `godot_scene_open`, `godot_scene_save`, and
+(one undo step, decision 015), `godot_scene_open`, `godot_scene_save`,
 `godot_editor_undo` / `godot_editor_redo`, which drive the editor's own
-Undo and Redo menu items (decision 016). The integration suite now proves
-that undoing a file write removes the file and redo brings it back, through
-the same path as Ctrl+Z.
+Undo and Redo menu items (decision 016), and the node mutations
+`godot_node_create`, `set_property`, `move` and `delete`, built from the
+Scene dock's undo recipes (decision 017). The integration suite proves that
+eight node edits undo back to the saved tree exactly and leave the scene
+marked clean, and that a file write undoes and redoes through the same path
+as Ctrl+Z.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -69,25 +72,28 @@ integration suite and confirm from a fresh session.
   `godot_node_get_properties`, `godot_script_read`, `godot_script_search`,
   `godot_editor_get_log`, `godot_script_get_errors`, `godot_script_write`,
   `godot_scene_open`, `godot_scene_save`, `godot_editor_undo`,
-  `godot_editor_redo` (2026-12-31)
+  `godot_editor_redo`, `godot_node_create`, `godot_node_set_property`,
+  `godot_node_move`, `godot_node_delete` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
 ## In progress
 
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
-undo and redo. Next: node create, set_property, move, delete, then
-attach_script and connect_signal, then select_nodes.
+undo and redo, node create, set_property, move and delete. Next:
+attach_script and connect_signal, scene create and instantiate, then
+select_nodes.
 
 ## Next up
 
-1. Node mutations: create, set_property (decode side of the codec), move,
-   delete (destructive, `confirm: true`); each test asserts that
-   `godot_editor_undo` restores the tree
-2. `godot_node_attach_script`, `godot_node_connect_signal`,
-   `godot_editor_select_nodes`
-3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
-4. Consider a short connect retry in `BridgeClient` so a ping during editor
+1. `godot_node_attach_script` (existing or new script) and
+   `godot_node_connect_signal`, with `godot_node_list_signals`
+2. `godot_scene_create` and `godot_scene_instantiate`, which complete
+   Phase 2's exit test: build a scene from a description, attach a script,
+   Ctrl+Z each step
+3. `godot_editor_select_nodes`
+4. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
+5. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

@@ -15,6 +15,10 @@ const EXPECTED_TOOLS = [
   "godot_scene_open",
   "godot_scene_save",
   "godot_node_get_properties",
+  "godot_node_create",
+  "godot_node_set_property",
+  "godot_node_move",
+  "godot_node_delete",
   "godot_script_read",
   "godot_script_search",
   "godot_script_get_errors",
@@ -296,6 +300,158 @@ describe("godot_node_get_properties", () => {
   test("bad path is NOT_FOUND", async (t) => {
     if (!needsScene(t)) return;
     expectError(await callTool(client, "godot_node_get_properties", { path: "Nope/Deeper" }), "NOT_FOUND", "path");
+  });
+});
+
+describe("node mutations", () => {
+  // Every test leaves the scene as it found it by undoing its own actions; after() sweeps
+  // up leftovers from a failed run so the developer's editor is not left dirty.
+  async function treeText(): Promise<string> {
+    const call = await callTool(client, "godot_scene_get_tree", { include_properties: true });
+    return JSON.stringify(call.body);
+  }
+
+  after(async () => {
+    if (!client) return;
+    for (const leftover of ["ClaudeTest", "ClaudeTest2", "Player/ClaudeTest"]) {
+      const probe = await callTool(client, "godot_scene_get_tree", { root: leftover, depth: 0 });
+      if (!probe.isError) await callTool(client, "godot_node_delete", { path: leftover, confirm: true });
+    }
+  });
+
+  test("create, set_property, move and delete are undone back to the saved tree", async (t) => {
+    if (!needsScene(t)) return;
+    expectOk(await callTool(client, "godot_scene_save", {}), "start clean");
+    const before = await treeText();
+
+    const created = expectOk(
+      await callTool(client, "godot_node_create", {
+        type: "Sprite2D",
+        name: "ClaudeTest",
+        properties: { position: [100, 50], modulate: "ff0000" },
+      }),
+      "create",
+    );
+    assert.equal(created["path"], "ClaudeTest");
+    assert.equal(created["type"], "Sprite2D");
+    assert.equal(created["parent"], ".");
+    assert.equal(created["renamed"], false);
+    assert.deepEqual(created["properties_set"], ["position", "modulate"]);
+
+    const child = expectOk(
+      await callTool(client, "godot_node_create", { type: "Label", parent: "ClaudeTest", properties: { text: "hi" } }),
+      "create child",
+    );
+    assert.equal(child["path"], "ClaudeTest/Label");
+
+    const props = expectOk(await callTool(client, "godot_node_get_properties", { path: "ClaudeTest", only_modified: true }), "props");
+    const byName = new Map(asArray(props["properties"], "props").map((p) => [asRecord(p, "p")["name"], asRecord(p, "p")["value"]]));
+    assert.deepEqual(byName.get("position"), { $type: "Vector2", x: 100, y: 50 });
+    assert.equal(asRecord(byName.get("modulate"), "modulate")["html"], "ff0000ff");
+
+    const set = expectOk(
+      await callTool(client, "godot_node_set_property", {
+        path: "ClaudeTest",
+        properties: { position: { $type: "Vector2", x: 1.5, y: 2 }, z_index: 3, visible: false },
+      }),
+      "set",
+    );
+    assert.deepEqual(set["set"], { position: { $type: "Vector2", x: 1.5, y: 2 }, z_index: 3, visible: false });
+    assert.deepEqual(asRecord(set["previous"], "previous")["position"], { $type: "Vector2", x: 100, y: 50 });
+
+    const renamed = expectOk(await callTool(client, "godot_node_set_property", { path: "ClaudeTest/Label", properties: { name: "Renamed" } }), "rename");
+    assert.equal(renamed["path"], "ClaudeTest/Renamed");
+
+    const moved = expectOk(await callTool(client, "godot_node_move", { path: "ClaudeTest", new_parent: "Player" }), "reparent");
+    assert.equal(moved["path"], "Player/ClaudeTest");
+    assert.equal(moved["previous_path"], "ClaudeTest");
+    const back = expectOk(await callTool(client, "godot_node_move", { path: "Player/ClaudeTest", new_parent: ".", index: 0 }), "move back");
+    assert.equal(back["path"], "ClaudeTest");
+    assert.equal(back["index"], 0);
+    const reordered = expectOk(await callTool(client, "godot_node_move", { path: "ClaudeTest", index: 2 }), "reorder");
+    assert.equal(reordered["index"], 2);
+    assert.equal(reordered["previous_index"], 0);
+
+    const deleted = expectOk(await callTool(client, "godot_node_delete", { path: "ClaudeTest", confirm: true }), "delete");
+    assert.equal(deleted["deleted"], true);
+    assert.equal(deleted["descendants"], 1);
+    expectError(await callTool(client, "godot_scene_get_tree", { root: "ClaudeTest" }), "NOT_FOUND", "gone");
+
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 8 }), "undo all");
+    assert.equal(undo["performed"], 8);
+    const names = asArray(undo["actions"], "actions").map((a) => asRecord(a, "a"));
+    assert.ok(names.every((a) => a["history"] === "scene"), "node edits live in the scene history");
+    assert.deepEqual(
+      names.map((a) => a["action"]),
+      [
+        "Claude: delete ClaudeTest",
+        "Claude: move ClaudeTest",
+        "Claude: move ClaudeTest",
+        "Claude: move ClaudeTest",
+        "Claude: set name on Label",
+        "Claude: set 3 properties on ClaudeTest",
+        "Claude: create Label",
+        "Claude: create ClaudeTest",
+      ],
+    );
+    assert.equal(await treeText(), before, "undo restores the tree exactly");
+    assert.deepEqual(undo["unsaved_scenes"], [], "undoing back to the saved version marks the scene clean");
+
+    const redo = expectOk(await callTool(client, "godot_editor_redo", { steps: 8 }), "redo all");
+    assert.equal(redo["performed"], 8);
+    expectError(await callTool(client, "godot_scene_get_tree", { root: "ClaudeTest" }), "NOT_FOUND", "deleted again after redo");
+    const undoAgain = expectOk(await callTool(client, "godot_editor_undo", { steps: 8 }), "undo again");
+    assert.equal(undoAgain["performed"], 8);
+    assert.equal(await treeText(), before);
+  });
+
+  test("create picks a unique name and reports it", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(await callTool(client, "godot_node_create", { type: "Node2D", name: "Player" }), "dup name");
+    assert.equal(body["renamed"], true);
+    assert.notEqual(body["name"], "Player");
+    assert.equal(body["path"], body["name"]);
+    expectOk(await callTool(client, "godot_editor_undo", {}), "undo");
+    expectError(await callTool(client, "godot_scene_get_tree", { root: String(body["name"]) }), "NOT_FOUND", "undone");
+  });
+
+  test("bad input changes nothing", async (t) => {
+    if (!needsScene(t)) return;
+    const before = await treeText();
+    const unknown = expectError(await callTool(client, "godot_node_create", { type: "Nope" }), "GODOT_ERROR", "class");
+    assert.match(String(unknown["message"]), /Unknown node class/);
+    expectError(await callTool(client, "godot_node_create", { type: "Texture2D" }), "GODOT_ERROR", "not a node");
+    expectError(await callTool(client, "godot_node_create", { type: "Node2D", parent: "Missing" }), "NOT_FOUND", "parent");
+    const badProp = expectError(
+      await callTool(client, "godot_node_create", { type: "Sprite2D", name: "ClaudeTest2", properties: { position: "nope" } }),
+      "GODOT_ERROR",
+      "bad property on create",
+    );
+    assert.match(String(badProp["message"]), /expects Vector2, got String/);
+    expectError(await callTool(client, "godot_scene_get_tree", { root: "ClaudeTest2" }), "NOT_FOUND", "not created");
+
+    const wrongType = expectError(
+      await callTool(client, "godot_node_set_property", { path: "Player", properties: { color: "ff0000", offset_left: "x" } }),
+      "GODOT_ERROR",
+      "all-or-nothing",
+    );
+    assert.match(String(wrongType["message"]), /offset_left/);
+    const script = expectError(await callTool(client, "godot_node_set_property", { path: "Player", properties: { script: null } }), "GODOT_ERROR", "script");
+    assert.match(String(script["hint"]), /attach_script/);
+    expectError(await callTool(client, "godot_node_set_property", { path: "Player", properties: { nonexistent: 1 } }), "GODOT_ERROR", "unknown");
+    expectError(await callTool(client, "godot_node_set_property", { path: "Player", properties: {} }), "GODOT_ERROR", "empty");
+    expectError(await callTool(client, "godot_node_set_property", { path: "Missing", properties: { visible: false } }), "NOT_FOUND", "missing node");
+
+    expectError(await callTool(client, "godot_node_move", { path: ".", index: 0 }), "GODOT_ERROR", "root");
+    expectError(await callTool(client, "godot_node_move", { path: "Player", new_parent: "Player" }), "GODOT_ERROR", "under itself");
+    expectError(await callTool(client, "godot_node_move", { path: "Player" }), "GODOT_ERROR", "nothing to do");
+
+    const noConfirm = expectError(await callTool(client, "godot_node_delete", { path: "Player" }), "DESTRUCTIVE_CONFIRM", "confirm");
+    assert.match(String(noConfirm["hint"]), /confirm: true/);
+    expectError(await callTool(client, "godot_node_delete", { path: ".", confirm: true }), "GODOT_ERROR", "root");
+    expectError(await callTool(client, "godot_node_delete", { path: "Missing", confirm: true }), "NOT_FOUND", "missing");
+
+    assert.equal(await treeText(), before, "no failed call changed the tree");
   });
 });
 

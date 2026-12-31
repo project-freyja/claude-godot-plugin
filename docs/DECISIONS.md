@@ -245,3 +245,32 @@ menu holding both `Undo` and `Reload Saved Scene`, and returns
 used as an anchor because on macOS with the native menu bar it lives in the
 app menu. `PopupMenu.activate_item` is not exposed to scripts in 4.7, hence
 the signal.
+
+## 017. 2026-12-31. Node mutations copy the Scene dock's undo recipes
+
+**Context.** Node create, set_property, move and delete must be single
+undo steps that restore the tree exactly, including node ownership (what
+the scene file stores) and sibling order. The editor's Scene dock already
+encodes how to do this with `EditorUndoRedoManager`.
+
+**Decision.** The handlers use the same operation sequences the dock does.
+Create: `add_child(node, true)`, `set_owner(root)`, optional `move_child`,
+`add_do_reference(node)`, undo `remove_child`. Delete: `remove_child`,
+undo `add_child(node, true)`, `move_child(index)`, `set_owner(root)` on
+every node of the subtree the root owned, `add_undo_reference(node)`.
+Move: `reparent(new_parent, keep_global_transform)` then `set_owner(root)`
+on the owned subtree, `move_child` for the index, mirrored for undo.
+set_property: `add_do_property` and `add_undo_property` per property, after
+every value passed `property_writer.gd`, so a bad value applies nothing.
+The actions carry a Node of the edited scene, so the manager files them in
+that scene's history and `godot_editor_undo` reports `history: "scene"`.
+Destructive confirmation (`confirm: true` for delete) is enforced in the
+server before any bridge call, with the `DESTRUCTIVE_CONFIRM` code.
+
+**Consequences.** Undo from the editor's menu and from the tool behave the
+same, the Scene dock and inspector refresh through the editor's usual
+signals, and undoing back to the saved version marks the scene clean. A
+reparent into a parent that already has a child of the same name is
+refused rather than auto-renamed, so paths Claude holds stay valid.
+Type coercion lives in one static, headless-testable file rather than in
+each handler.

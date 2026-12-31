@@ -6,6 +6,7 @@ extends SceneTree
 const TESTS: Array[String] = [
 	"res://tests/test_codec.gd",
 	"res://tests/test_project_paths.gd",
+	"res://tests/test_property_writer.gd",
 ]
 
 var _done: bool = false

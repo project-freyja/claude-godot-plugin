@@ -77,11 +77,11 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_node_create` | planned | Add a node of a type under a parent, with name and optional properties. |
-| `godot_node_delete` | planned | Remove a node and its children. Destructive. |
-| `godot_node_move` | planned | Reparent or reorder a node. |
+| `godot_node_create` | done | Add a node of a built-in class under a parent, with name, properties and index. Params: `type`, `parent`, `name`, `properties`, `index`. See details below. |
+| `godot_node_delete` | done | Remove a node and its children. Destructive: `confirm: true`. Params: `path`, `confirm`. See details below. |
+| `godot_node_move` | done | Reparent or reorder a node. Params: `path`, `new_parent`, `index`, `keep_global_transform`. See details below. |
 | `godot_node_get_properties` | done | All editor-visible properties of one node with type, value, default and inspector hints. Params: `path`, `only_modified`. See details below. |
-| `godot_node_set_property` | planned | Set one or more properties. Validates type before applying. |
+| `godot_node_set_property` | done | Set one or more properties as one undo step; every value is type-checked before any is applied. Params: `path`, `properties`. See details below. |
 | `godot_node_attach_script` | planned | Attach an existing or new script. |
 | `godot_node_connect_signal` | planned | Connect a signal to a method on a target node. |
 | `godot_node_list_signals` | planned | Signals the node emits and existing connections. |
@@ -402,6 +402,82 @@ reader (`addons/claude_bridge/property_reader.gd`), so `modified` means the
 same thing in each.
 
 Errors: `NOT_FOUND` when no scene is open or `path` does not resolve.
+
+
+### Node mutations (shared by `godot_node_create`, `set_property`, `move`, `delete`)
+
+Each call is one `EditorUndoRedoManager` action in the edited scene's
+history, named `Claude: <verb> <node>`, built the way the editor's Scene
+dock builds its own (decision 017). Undo from `godot_editor_undo` or
+Ctrl+Z restores the tree exactly, and undoing back to the saved version
+marks the scene clean again. Node paths are relative to the scene root;
+`.` is the root. Every mutation returns `NOT_FOUND` when no scene is open
+or a path misses.
+
+Property values use the wire conventions above: tagged objects for
+vectors, colors, paths and resources. As shorthand, `[x, y]` stands for a
+`Vector2` (and `Vector2i`, `Vector3`, `Vector3i` by length), `[r, g, b]`
+or `[r, g, b, a]` and html strings for a `Color`, and strings for
+`StringName` and `NodePath`. Integral numbers fit `int` properties and
+ints fit `float`. Anything else is `GODOT_ERROR` naming the type expected,
+and nothing is applied. `script`, `owner` and `scene_file_path` are
+refused with a pointer to the right tool.
+
+### `godot_node_create`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `type` | string | required | Built-in class, such as `Sprite2D`. Must be a concrete `Node` subclass. |
+| `parent` | string | `.` | Parent node path. |
+| `name` | string | the class name | Made unique among siblings by the editor's rule (`Player2`); `renamed` reports it. |
+| `properties` | object | `{}` | Set on the node before it is added. |
+| `index` | int | last | Position among the parent's children. |
+
+Returns `path`, `name`, `type`, `parent`, `index`, `properties_set` and
+`renamed`. The node is owned by the scene root, so the scene file stores
+it. Errors: `GODOT_ERROR` for an unknown, abstract or non-Node class or a
+bad property, `NOT_FOUND` for the parent.
+
+### `godot_node_set_property`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The node. |
+| `properties` | object | required | Name to value; at least one. |
+
+All-or-nothing: a bad name or type fails the call with nothing applied.
+`name` renames the node and the returned `path` reflects it. Returns
+`path`, `set` (values as the node now reports them, so a clamped or
+converted value shows its final form) and `previous`.
+
+### `godot_node_move`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The node to move; not the scene root. |
+| `new_parent` | string | current parent | Reparent here. |
+| `index` | int | last when reparenting | Position among the new parent's children. Required when not reparenting. |
+| `keep_global_transform` | bool | true | Keep the node where it is on screen when reparenting. |
+
+Uses `Node.reparent` and gives the node and the descendants the scene
+owns back to the scene root, so the scene file keeps them. Fails with
+`GODOT_ERROR` when the new parent already has a child of that name (rename
+first), is the node itself or one of its descendants, or when there is
+nothing to do. Returns `path`, `previous_path`, `parent`, `index`,
+`previous_index`.
+
+### `godot_node_delete`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | The node; not the scene root. |
+| `confirm` | bool | false | Must be `true`; the server refuses with `DESTRUCTIVE_CONFIRM` otherwise, before contacting the editor. |
+
+Removes the node and its subtree from the scene. The subtree stays alive
+in the undo history, and undo puts it back at the same index with its
+owners restored. Signal connections from other nodes to the deleted node
+are kept on those nodes while it is gone. Returns `path`, `type`,
+`deleted: true`, `descendants` and `parent`.
 
 ## Destructive tools
 

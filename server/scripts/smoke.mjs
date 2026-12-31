@@ -49,6 +49,9 @@ const calls = [
   ["godot_scene_open", { path: "scenes/missing.tscn" }, true],
   ["godot_scene_open", { path: "scripts/main.gd" }, true],
   ["godot_scene_save", { path: "scenes/missing.tscn" }, true],
+  ["godot_node_create", { type: "NotAClass" }, true],
+  ["godot_node_set_property", { path: "Player", properties: { color: 5 } }, true],
+  ["godot_node_delete", { path: "Player" }, true],
 ];
 
 let failed = false;
