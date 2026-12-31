@@ -3,6 +3,7 @@ import type { BridgeClient } from "../bridge.js";
 import type { LspClient } from "../lsp.js";
 import type { GameRunner } from "../run.js";
 import { registerEditorTools } from "./editor.js";
+import { registerGameTools } from "./game.js";
 import { registerNodeTools } from "./node.js";
 import { registerPing } from "./ping.js";
 import { registerProjectTools } from "./project.js";
@@ -19,4 +20,5 @@ export function registerAllTools(server: McpServer, bridge: BridgeClient, lsp: L
   registerScriptTools(server, bridge, lsp);
   registerEditorTools(server, bridge);
   registerRunTools(server, runner);
+  registerGameTools(server, bridge);
 }

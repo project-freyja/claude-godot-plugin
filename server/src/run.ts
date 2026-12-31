@@ -137,6 +137,8 @@ export interface StartOptions {
 
 export interface RunStatus {
   readonly running: boolean;
+  /** The game's ClaudeRuntime is connected to the bridge; null when the editor cannot be asked. */
+  readonly runtime_connected: boolean | null;
   readonly pid: number | null;
   readonly scene: string | null;
   readonly command: string[] | null;
@@ -166,9 +168,15 @@ export class GameRunner {
   private signal: string | null = null;
   private exited: Promise<void> | null = null;
 
+  /**
+   * @param resolveBinary the Godot executable to launch, or an error
+   * @param runtimeConnected whether the editor sees the game's ClaudeRuntime
+   *   connected; null when the editor cannot be asked
+   */
   constructor(
     private readonly config: Config,
     private readonly resolveBinary: () => Promise<string | ToolError>,
+    private readonly runtimeConnected: () => Promise<boolean | null> = async () => null,
   ) {}
 
   get running(): boolean {
@@ -232,13 +240,23 @@ export class GameRunner {
         resolve();
       });
     });
-    // Catch a game that dies at once (bad binary, broken scene) in the same answer.
-    await Promise.race([this.exited, new Promise((r) => setTimeout(r, 1200))]);
+    // Wait for the runtime autoload to connect, up to 3 s, and at least long
+    // enough to catch a game that dies at once (bad binary, broken scene).
+    let runtime: boolean | null = false;
+    const deadline = started + 3000;
+    while (Date.now() < deadline) {
+      await Promise.race([this.exited, new Promise((r) => setTimeout(r, 150))]);
+      if (!this.running) break;
+      runtime = await this.runtimeConnected();
+      if (runtime === true) break;
+      if (runtime === null && Date.now() - started >= 1200) break;
+    }
     return {
       running: this.running,
       pid: child.pid ?? null,
       scene,
       command: this.command,
+      runtime_connected: this.running ? runtime : false,
       exit_code: this.exitCode,
       signal: this.signal,
       output: this.buffer.tail(20).map((l) => l.text),
@@ -269,10 +287,11 @@ export class GameRunner {
     };
   }
 
-  status(): Record<string, unknown> {
+  async status(): Promise<Record<string, unknown>> {
     const running = this.running;
     const status: RunStatus = {
       running,
+      runtime_connected: running ? await this.runtimeConnected() : false,
       pid: this.child?.pid ?? null,
       scene: this.scene,
       command: this.command,

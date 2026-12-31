@@ -62,6 +62,8 @@ const calls = [
   ["godot_run_status", {}],
   ["godot_run_stop", {}, true],
   ["godot_run_start", { scene: "scenes/missing.tscn" }, true],
+  ["godot_game_get_tree", {}, true],
+  ["godot_game_get_node", { path: "Player" }, true],
 ];
 
 let failed = false;

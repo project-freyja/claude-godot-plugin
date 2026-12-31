@@ -27,7 +27,11 @@ and `get_output` run the game as a child process of the server (decision
 020) with its stdout and stderr captured and Godot's error blocks parsed
 into `{kind, message, at: {file, line, func}, detail}`. The integration
 suite builds a crashing scene through the tools, runs it headless and
-reads the script error with its line and backtrace.
+reads the script error with its line and backtrace. The `ClaudeRuntime`
+autoload connects the game back to the bridge and the editor relays
+`godot_game_get_tree` and `godot_game_get_node` to it (decision 021);
+`godot_run_start` reports `runtime_connected`, which arrives about 150 ms
+after launch.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -95,7 +99,8 @@ integration suite and confirm from a fresh session.
   `godot_node_connect_signal`, `godot_node_attach_script`,
   `godot_scene_create`, `godot_scene_instantiate`, `godot_scene_close`,
   `godot_editor_select_nodes`, `godot_run_start`, `godot_run_stop`,
-  `godot_run_status`, `godot_run_get_output` (2026-12-31)
+  `godot_run_status`, `godot_run_get_output`, `godot_game_get_tree`,
+  `godot_game_get_node` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
@@ -103,18 +108,20 @@ integration suite and confirm from a fresh session.
 
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
 undo and redo, every node tool, scene create, instantiate and close,
-select_nodes, and the four run tools. Phase 2 is done; Phase 3 has process
-control and needs the runtime autoload next.
+select_nodes, the four run tools, and the live game tree and node tools
+through the runtime autoload. Phase 3 needs the screenshot tool and its
+exit test next.
 
 ## Next up
 
-1. The runtime autoload (decision 004): registered by the plugin, connects
-   to the bridge as `role=runtime` when launched with
-   `--claude-bridge-port`, then `godot_game_get_tree`, `godot_game_get_node`
-   and `godot_game_capture_screenshot`; `godot_run_status` gains
-   `runtime_connected`
-2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
-3. Consider a short connect retry in `BridgeClient` so a ping during editor
+1. `godot_game_capture_screenshot` (viewport PNG, downscaled, returned as
+   an MCP image) and Phase 3's exit test: launch, read a runtime error with
+   its stack, fix the script, relaunch, confirm with a screenshot. Headless
+   games cannot render, so the test needs a windowed run or a skip.
+2. Stream runtime errors and prints as notifications instead of polling
+   `godot_run_get_output`
+3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
+4. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

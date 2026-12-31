@@ -11,6 +11,7 @@ const SceneHandler := preload("res://addons/claude_bridge/handlers/scene_handler
 const NodeHandler := preload("res://addons/claude_bridge/handlers/node_handler.gd")
 const ScriptHandler := preload("res://addons/claude_bridge/handlers/script_handler.gd")
 const EditorHandler := preload("res://addons/claude_bridge/handlers/editor_handler.gd")
+const RuntimeRelay := preload("res://addons/claude_bridge/handlers/runtime_relay.gd")
 
 const BIND_ADDRESS: String = "127.0.0.1"
 const TOKEN_PATH: String = "res://.godot/claude_bridge/token"
@@ -22,6 +23,7 @@ var _dispatcher: RefCounted = Dispatcher.new()
 ## Handler instances. Callables do not keep RefCounted targets alive, so the
 ## server must own them for as long as the dispatcher can call them.
 var _handlers: Array[RefCounted] = []
+var _relay: RefCounted = null
 var _token: String = ""
 var _started_at_ms: int = 0
 var _port: int = 0
@@ -45,6 +47,7 @@ func start(port: int) -> Error:
 func stop() -> void:
 	set_process(false)
 	_handlers.clear()
+	_relay = null
 	for conn: RefCounted in _connections:
 		conn.close(1001, "editor shutting down")
 	_connections.clear()
@@ -64,6 +67,21 @@ func _register_handlers() -> void:
 	]:
 		handler.register(_dispatcher)
 		_handlers.append(handler)
+	_relay = RuntimeRelay.new(self)
+	_relay.register(_dispatcher)
+	_handlers.append(_relay)
+
+
+## The newest open connection a running game made with role "runtime", or
+## null. A game the editor's Play button started never connects.
+func runtime_connection() -> RefCounted:
+	var i: int = _connections.size() - 1
+	while i >= 0:
+		var conn: RefCounted = _connections[i]
+		if conn.authenticated and conn.role == "runtime" and conn.is_open():
+			return conn
+		i -= 1
+	return null
 
 
 func _process(_delta: float) -> void:
@@ -99,7 +117,11 @@ func _poll_connections() -> void:
 func _drain(conn: RefCounted) -> void:
 	while conn.has_packet():
 		var raw: String = conn.read_text()
-		var response: Dictionary = _dispatcher.handle_text(raw, conn)
+		if conn.role == "runtime" and _relay != null and _relay.take_response(raw):
+			continue
+		# A relayed request suspends here until the game answers; the next
+		# _process tick keeps draining other packets meanwhile.
+		var response: Dictionary = await _dispatcher.handle_text(raw, conn)
 		if not response.is_empty():
 			conn.send_json(response)
 

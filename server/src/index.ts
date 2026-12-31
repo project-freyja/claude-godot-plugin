@@ -31,6 +31,13 @@ async function main(): Promise<void> {
         ? fail(err.toolError.code, err.toolError.message, "The game is launched with the editor's own executable. Open the editor, or set GODOT_BIN / --godot <path>.")
         : fail("GODOT_ERROR", err instanceof Error ? err.message : String(err));
     }
+  }, async () => {
+    try {
+      const status = await bridge.call("runtime.status", {}, 3000);
+      return (status as { connected?: unknown }).connected === true;
+    } catch {
+      return null;
+    }
   });
   const server = new McpServer({ name: "claude-godot-mcp", version: "0.1.0" });
   registerAllTools(server, bridge, lsp, runner);

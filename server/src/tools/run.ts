@@ -15,8 +15,9 @@ export function registerRunTools(server: McpServer, runner: GameRunner): void {
       description:
         "Starts the project as a child process of this server, the main scene by default or " +
         "one scene, and captures its stdout and stderr for godot_run_get_output. One run at a " +
-        "time. Waits about a second so a game that dies at once is reported in the same answer. " +
-        "Returns running, pid, scene, command, exit_code, the last output lines and any errors so far.",
+        "time. Waits up to three seconds for the game's ClaudeRuntime to connect to the editor " +
+        "(runtime_connected), which the godot_game_* tools need. Returns running, pid, scene, " +
+        "command, runtime_connected, exit_code, the last output lines and any errors so far.",
       inputSchema: {
         scene: z.string().optional().describe("A saved scene to run instead of the main scene, res:// or project-relative."),
         headless: z.boolean().optional().describe("Run with --headless: no window, no rendering. Prints and errors still happen."),
@@ -46,11 +47,12 @@ export function registerRunTools(server: McpServer, runner: GameRunner): void {
       title: "Game process status",
       description:
         "Whether a game launched by godot_run_start is running, with pid, scene, command, " +
-        "started_at, uptime_ms, and after it ends exit_code and signal. lines_total and " +
-        "errors_total count the captured output.",
+        "started_at, uptime_ms, runtime_connected (its ClaudeRuntime autoload talks to the " +
+        "editor, so godot_game_* tools work), and after it ends exit_code and signal. " +
+        "lines_total and errors_total count the captured output.",
       inputSchema: {},
     },
-    () => wrap(runner.status()),
+    async () => wrap(await runner.status()),
   );
 
   server.registerTool(

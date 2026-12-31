@@ -340,3 +340,33 @@ stack trace and relaunch. No editor debugger: breakpoints, remote tree and
 live properties come from the runtime autoload (decision 004) instead.
 The game has no connection to the editor, so prints do not reach the
 Output panel; `godot_run_get_output` is the place to read them.
+
+## 021. 2026-12-31. Game calls are relayed through the editor's bridge
+
+**Context.** Decision 004 puts a `ClaudeRuntime` autoload in the game and
+has it connect to the bridge as `role=runtime`. The server then needs a
+way to reach it, and the autoload must never act in a game the user runs
+or ships.
+
+**Decision.** The runtime dials the editor's bridge on loopback, says
+`session.hello` with the project's session token (read from
+`res://.godot/claude_bridge/token`) and answers `game.*` requests. The
+server keeps its one connection to the editor; a `game.*` call from it is
+taken by a prefix handler in the dispatcher, written to the newest open
+runtime connection with a relay id, and awaited frame by frame until the
+answer or a 10 s timeout. Dispatcher handlers may therefore be coroutines:
+`handle_text` awaits them, which costs nothing for plain ones. The
+autoload is inert unless two things hold: the game was launched by an
+editor build (`OS.has_feature("editor")`) and `--claude-bridge-port=<n>`
+appears among the user arguments, which only `godot_run_start` passes.
+The plugin registers the autoload when enabled and on `_enter_tree` for a
+project that enabled the plugin earlier, so `project.godot` gains an
+`[autoload]` entry pointing into the addon.
+
+**Consequences.** One socket on the server side and one token everywhere.
+A game started from the editor's Play button, or an export, has no
+connection and the `godot_game_*` tools say `RUNTIME_DISCONNECTED`. The
+relay adds a frame of latency, about 20 ms end to end in practice. The
+autoload line in `project.godot` ships with the project file; exports of
+it carry an inert node, and `must be compiled out` from decision 004 is
+met by the feature check rather than by export filters.

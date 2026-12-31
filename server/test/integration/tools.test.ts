@@ -37,6 +37,8 @@ const EXPECTED_TOOLS = [
   "godot_run_stop",
   "godot_run_status",
   "godot_run_get_output",
+  "godot_game_get_tree",
+  "godot_game_get_node",
 ];
 
 let editor: EditorHandle | null = null;
@@ -127,7 +129,9 @@ describe("godot_project_get_info", () => {
     assert.equal(body["rendering_method"], "forward_plus");
     assert.deepEqual(body["viewport_size"], { width: 960, height: 540 });
     assert.ok(asArray(body["features"], "features").includes("Forward Plus"));
-    assert.deepEqual(body["autoloads"], []);
+    assert.deepEqual(body["autoloads"], [
+      { name: "ClaudeRuntime", path: "res://addons/claude_bridge/runtime/claude_runtime.gd", singleton: true },
+    ]);
     assert.deepEqual(body["editor_plugins"], ["res://addons/claude_bridge/plugin.cfg"]);
   });
 });
@@ -683,7 +687,7 @@ describe("phase 2 exit test: build a scene from scratch and undo every step", ()
 
     // The user presses Ctrl+Z six times: connect, attach, instance, label, player, background.
     const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 10 }), "undo all");
-    assert.equal(undo["performed"], 6, "exactly the six steps Claude took; the scene creation itself is a file, not a step");
+    assert.equal(undo["performed"], 6, `exactly the six steps Claude took; the scene creation itself is a file, not a step: ${JSON.stringify(undo["actions"])}`);
     assert.deepEqual(
       asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]),
       [
@@ -823,6 +827,59 @@ describe("run tools", () => {
     expectError(await callTool(client, "godot_run_start", { scene: "scripts/main.gd" }), "INVALID_PATH", "not a scene");
     expectError(await callTool(client, "godot_run_start", { scene: "../project.godot" }), "INVALID_PATH", "outside");
     assert.equal(expectOk(await callTool(client, "godot_run_status"), "status")["running"], false);
+  });
+});
+
+describe("game tools", () => {
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+    }
+  });
+
+  test("the live tree and node properties come from the running game, and go away with it", async (t) => {
+    if (!needsEditor(t)) return;
+    expectError(await callTool(client, "godot_game_get_tree", {}), "RUNTIME_DISCONNECTED", "no game yet");
+
+    const started = expectOk(await callTool(client, "godot_run_start", { headless: true }), "start");
+    assert.equal(started["running"], true, JSON.stringify(started));
+    assert.equal(started["runtime_connected"], true, "the autoload connected before start returned");
+    assert.equal(expectOk(await callTool(client, "godot_run_status"), "status")["runtime_connected"], true);
+
+    const tree = expectOk(await callTool(client, "godot_game_get_tree", {}), "tree");
+    assert.equal(tree["scene_file_path"], "res://scenes/main.tscn");
+    assert.equal(typeof tree["frame"], "number");
+    const root = asRecord(tree["root"], "root");
+    assert.equal(root["name"], "Main");
+    assert.equal(root["script"], "res://scripts/main.gd");
+    assert.deepEqual(
+      asArray(root["children"], "children").map((c) => asRecord(c, "c")["name"]),
+      ["Background", "Player", "Label"],
+    );
+
+    const player = expectOk(await callTool(client, "godot_game_get_tree", { root: "Player", depth: 0, include_properties: true }), "player");
+    const props = asRecord(asRecord(player["root"], "root")["properties"], "properties");
+    assert.deepEqual(props["size"], { $type: "Vector2", x: 64, y: 64 });
+
+    const absolute = expectOk(await callTool(client, "godot_game_get_tree", { root: "/root", depth: 1 }), "absolute");
+    const top = asArray(asRecord(absolute["root"], "root")["children"], "children").map((c) => asRecord(c, "c"));
+    assert.ok(top.some((c) => c["name"] === "ClaudeRuntime" && c["path"] === "/root/ClaudeRuntime"), "the autoload is in the live tree");
+    assert.ok(top.some((c) => c["name"] === "Main" && c["child_count"] === 3), "the scene is counted at depth 1");
+
+    const label = expectOk(await callTool(client, "godot_game_get_node", { path: "Label", only_modified: true }), "label");
+    assert.equal(label["type"], "Label");
+    const modified = asArray(label["properties"], "properties").map((p) => asRecord(p, "p"));
+    assert.ok(modified.length > 0, "the label has modified properties");
+    assert.ok(modified.every((p) => p["modified"] === true), "only modified ones");
+    assert.ok(modified.some((p) => p["name"] === "text"), "its text is set in the scene");
+
+    expectError(await callTool(client, "godot_game_get_tree", { root: "Nope" }), "NOT_FOUND", "bad root");
+    expectError(await callTool(client, "godot_game_get_node", { path: "Nope" }), "NOT_FOUND", "bad node");
+
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+    expectError(await callTool(client, "godot_game_get_tree", {}), "RUNTIME_DISCONNECTED", "gone with the game");
+    assert.equal(expectOk(await callTool(client, "godot_run_status"), "status after")["runtime_connected"], false);
   });
 });
 

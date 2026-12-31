@@ -124,12 +124,12 @@ All tools return `{ ok: true, ...result }` or
 | `godot_run_get_output` | done | Captured stdout and stderr, with Godot's errors parsed into blocks; tail or follow with a cursor. Params: `after`, `count`, `stream`. See details below. |
 | `godot_run_status` | done | Running or not, pid, scene, command, uptime, exit code, counts. See details below. |
 
-### game (requires runtime connection)
+### game (answered inside the running game)
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_game_get_tree` | planned | Live scene tree with optional properties. |
-| `godot_game_get_node` | planned | Live properties of one node. |
+| `godot_game_get_tree` | done | Live node tree of the running game, every node included; `/root` reaches autoloads. Params: `root`, `depth`, `include_properties`. See details below. |
+| `godot_game_get_node` | done | Live properties of one node in the running game. Params: `path`, `only_modified`. See details below. |
 | `godot_game_set_property` | planned | Poke a live value for debugging. |
 | `godot_game_call_method` | planned | Call a method on a live node with args. |
 | `godot_game_capture_screenshot` | planned | Viewport PNG, base64, downscaled. |
@@ -332,10 +332,13 @@ executable (`godot_ping` reports `executable_path`), or `GODOT_BIN` /
 `--godot <path>` when set, with `--path <project> [--headless] [scene]
 [args] -- --claude-bridge-port=<port>`. The user argument after `--` is
 reserved for the runtime autoload. One run at a time. The call waits
-about a second so a game that dies at once is reported in the same answer.
-Returns `running`, `pid`, `scene` (res:// or `null` for the main scene),
-`command`, `exit_code`, `signal`, `output` (the last 20 lines) and
-`errors` (as `godot_run_get_output` parses them).
+up to three seconds for the game's `ClaudeRuntime` autoload to connect to
+the editor, and at least long enough to report a game that dies at once in
+the same answer. Returns `running`, `pid`, `scene` (res:// or `null` for
+the main scene), `command`, `runtime_connected` (the `godot_game_*` tools
+work; `null` when the editor could not be asked), `exit_code`, `signal`,
+`output` (the last 20 lines) and `errors` (as `godot_run_get_output`
+parses them).
 
 Errors: `GODOT_ERROR` when a game is already running; `INVALID_PATH` and
 `NOT_FOUND` for the scene (the game loads it from disk, so save first);
@@ -353,9 +356,9 @@ Returns `stopped: true`, `pid`, `exit_code`, `signal`, `uptime_ms`,
 
 ### `godot_run_status`
 
-No params. Returns `running`, `pid`, `scene`, `command`, `started_at`
-(ISO 8601), `uptime_ms` (`null` once stopped), `exit_code`, `signal`,
-`lines_total` and `errors_total`. After a run ends the fields describe
+No params. Returns `running`, `runtime_connected`, `pid`, `scene`,
+`command`, `started_at` (ISO 8601), `uptime_ms` (`null` once stopped),
+`exit_code`, `signal`, `lines_total` and `errors_total`. After a run ends the fields describe
 that last run until the next start.
 
 ### `godot_run_get_output`
@@ -376,6 +379,42 @@ last 2000) and `more`. `errors` groups stderr into Godot's blocks:
 and `detail` holds the rest of the block, such as the GDScript backtrace.
 They are parsed from the whole buffer without `after`, and from the lines
 after the cursor with it.
+
+
+### `godot_game_get_tree`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `root` | string | the current scene | Relative to the current scene (`Player`, `.`), or absolute (`/root`). |
+| `depth` | int, -1..64 | 10 | Levels below `root`; -1 for all. |
+| `include_properties` | bool | false | Add each node's non-default properties, as tagged Variants. |
+
+Answered by the `ClaudeRuntime` autoload inside the game, relayed by the
+editor (decision 021). The live tree: every node is listed, including
+those inside instanced scenes and nodes made at runtime, and `/root` shows
+the tree root with the autoloads. Each node has `name`, `type`, `path`
+(relative to the current scene, absolute outside it), `script`, `groups`,
+`instance`, `properties` and `children`, or `child_count` where `depth`
+runs out. Returns `scene_file_path`, `frame` (the game's process frame)
+and `root`.
+
+Errors: `RUNTIME_DISCONNECTED` when no game started by `godot_run_start`
+is connected (a game run from the editor's Play button is not);
+`NOT_FOUND` for the root path or when the game has no current scene;
+`TIMEOUT` when the game does not answer within 10 s, as when it is frozen.
+
+### `godot_game_get_node`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | Relative to the current scene, or absolute. |
+| `only_modified` | bool | false | Only properties whose value differs from the default. |
+
+The live counterpart of `godot_node_get_properties`, same shape plus
+`frame`: `path`, `name`, `type`, `script` and `properties`, each with
+`name`, `type`, `category`, `source`, `value`, `modified`, `default`,
+`hint` and `hint_string`. Values are what the game holds now. Same
+errors as `godot_game_get_tree`.
 
 ### `godot_scene_list_open`
 
