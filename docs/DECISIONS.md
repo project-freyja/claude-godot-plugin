@@ -205,3 +205,43 @@ history since it is not tied to a scene.
 when the focus is not in a text editor with its own history. A write to a
 script open in the script editor shows up there after the editor's own
 external-change reload, which happens when it regains focus.
+
+**Addendum 2026-12-31.** Two findings from testing undo against scene
+saves. First, the editor's filesystem scan loads every script it sees into
+the resource cache, and the original reload (`script.source_code = text`
+then `reload(true)`) left that cached resource flagged as edited, which the
+editor's next scene save flushed back to disk: a file removed by undo or
+externally came back, and an external edit made after a tool write was
+overwritten with the tool's text. The reload now goes through
+`ResourceLoader.load(path, "", CACHE_MODE_IGNORE)`, which re-reads the file
+into the same script object and clears the flag; `reload(true)` is still
+called afterwards only for its error code. Reads and language-server checks
+never set the flag. Second, undoing a file creation also detaches the cached
+resource from its path (`resource_path = ""`), which takes it out of the
+cache, so nothing can write it back.
+
+## 016. 2026-12-31. Undo and redo go through the editor's Scene menu items
+
+**Context.** `EditorUndoRedoManager` exposes `create_action`,
+`commit_action` and `get_history_undo_redo` to scripts, but not `undo()` or
+`redo()`. Each history's `UndoRedo` object does expose `undo()`, but the
+manager keeps its own stacks per history to decide which history is newest
+and what the Edit menu offers; stepping a `UndoRedo` directly leaves those
+stacks stale, so the editor's Redo would stop matching what Claude undid,
+and the user's Ctrl+Z would report the wrong action name.
+
+**Decision.** `editor.undo` and `editor.redo` find the editor's Scene menu
+(a `PopupMenu` named `Scene` whose items carry the `Undo` and `Redo`
+shortcuts) and emit its `id_pressed` for that item, which is what Ctrl+Z
+does. The tool reads the global and current-scene `UndoRedo` state before
+and after to report which history moved and which action was undone.
+
+**Consequences.** The editor decides which history to step and logs
+"Global Undo: ..." or "Scene Undo: ..." in Output as usual. The lookup
+depends on the editor's menu layout: it is anchored on the menu's name and
+the shortcut names rather than item text or positions, falls back to any
+menu holding both `Undo` and `Reload Saved Scene`, and returns
+`GODOT_ERROR` naming the menus it found when neither matches. `Quit` is not
+used as an anchor because on macOS with the native menu bar it lives in the
+app menu. `PopupMenu.activate_item` is not exposed to scripts in 4.7, hence
+the signal.

@@ -12,12 +12,16 @@ const EXPECTED_TOOLS = [
   "godot_project_list_files",
   "godot_scene_list_open",
   "godot_scene_get_tree",
+  "godot_scene_open",
+  "godot_scene_save",
   "godot_node_get_properties",
   "godot_script_read",
   "godot_script_search",
   "godot_script_get_errors",
   "godot_script_write",
   "godot_editor_get_log",
+  "godot_editor_undo",
+  "godot_editor_redo",
 ];
 
 let editor: EditorHandle | null = null;
@@ -30,6 +34,11 @@ before(async () => {
   client = await startServer();
   const open = await callTool(client, "godot_scene_list_open");
   sceneOpen = open.body["current"] === "res://scenes/main.tscn";
+  if (!sceneOpen) {
+    // The suite opens the scene itself; the developer's editor may have another one in front.
+    const opened = await callTool(client, "godot_scene_open", { path: "res://scenes/main.tscn" });
+    sceneOpen = !opened.isError && opened.body["current"] === "res://scenes/main.tscn";
+  }
 });
 
 after(async () => {
@@ -468,8 +477,10 @@ describe("godot_script_write", () => {
 
     const second = expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: fixed }), "write fixed");
     assert.equal(second["created"], false);
-    assert.equal(second["reloaded"], true, "the script is cached by now");
-    assert.equal(second["reload_error"], undefined);
+    // Whether the broken script is still cached depends on what else holds it (the GUI
+    // editor's script panel does, a headless editor does not), so only the shape is fixed.
+    assert.equal(typeof second["reloaded"], "boolean");
+    assert.equal(second["reload_error"], undefined, "the fixed text reloads cleanly");
     assert.deepEqual(asRecord(second["diagnostics"], "d"), { available: true, error_count: 0, warning_count: 0, diagnostics: [] });
     assert.equal(await readFile(tmpAbs, "utf8"), fixed);
 
@@ -505,6 +516,132 @@ describe("godot_script_write", () => {
     expectError(await callTool(client, "godot_script_write", { path: "../x.gd", text: "" }), "INVALID_PATH", "escape");
     expectError(await callTool(client, "godot_script_write", { path: "scripts", text: "" }), "INVALID_PATH", "directory");
     assert.equal(await readFile(path.join(sandboxPath, "scripts", "main.gd"), "utf8").then((s) => s.startsWith("extends Node2D")), true, "main.gd untouched");
+  });
+});
+
+describe("godot_scene_open", () => {
+  test("opens the sandbox scene and makes it current", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_scene_open", { path: "scenes/main.tscn" }), "open");
+    assert.equal(body["path"], "res://scenes/main.tscn");
+    assert.equal(body["current"], "res://scenes/main.tscn");
+    assert.equal(typeof body["already_open"], "boolean");
+    assert.deepEqual(body["root"], { name: "Main", type: "Node2D" });
+    assert.ok(asArray(body["scenes"], "scenes").includes("res://scenes/main.tscn"));
+
+    const listed = expectOk(await callTool(client, "godot_scene_list_open"), "list");
+    assert.equal(listed["current"], "res://scenes/main.tscn");
+  });
+
+  test("refuses missing files, non-scenes and escapes", async (t) => {
+    if (!needsEditor(t)) return;
+    expectError(await callTool(client, "godot_scene_open", { path: "scenes/missing.tscn" }), "NOT_FOUND", "missing");
+    const notScene = expectError(await callTool(client, "godot_scene_open", { path: "scripts/main.gd" }), "INVALID_PATH", "gd");
+    assert.match(String(notScene["hint"]), /\.tscn/);
+    expectError(await callTool(client, "godot_scene_open", { path: "../x.tscn" }), "INVALID_PATH", "escape");
+    expectError(await callTool(client, "godot_scene_open", { path: "" }), "INVALID_PATH", "empty");
+  });
+});
+
+describe("godot_scene_save", () => {
+  const sceneAbs = path.join(sandboxPath, "scenes", "main.tscn");
+
+  test("saves the current scene without changing a clean file", async (t) => {
+    if (!needsScene(t)) return;
+    const before = await readFile(sceneAbs, "utf8");
+    const body = expectOk(await callTool(client, "godot_scene_save", {}), "save");
+    assert.equal(body["path"], "res://scenes/main.tscn");
+    assert.equal(body["saved"], true);
+    assert.equal(body["current"], "res://scenes/main.tscn");
+    assert.equal(typeof body["was_unsaved"], "boolean");
+    assert.ok(!asArray(body["unsaved_scenes"], "unsaved").includes("res://scenes/main.tscn"));
+    assert.equal(await readFile(sceneAbs, "utf8"), before, "the editor's save is stable on an editor-written file");
+  });
+
+  test("saves a named open scene and all scenes", async (t) => {
+    if (!needsScene(t)) return;
+    const named = expectOk(await callTool(client, "godot_scene_save", { path: "res://scenes/main.tscn" }), "named");
+    assert.equal(named["saved"], true);
+    assert.equal(named["path"], "res://scenes/main.tscn");
+
+    const all = expectOk(await callTool(client, "godot_scene_save", { all: true }), "all");
+    assert.equal(all["all"], true);
+    assert.ok(Array.isArray(all["saved"]));
+    assert.ok(Array.isArray(all["unsaved_scenes"]));
+  });
+
+  test("refuses scenes that are not open and bad paths", async (t) => {
+    if (!needsEditor(t)) return;
+    const closed = expectError(await callTool(client, "godot_scene_save", { path: "scenes/other.tscn" }), "NOT_FOUND", "not open");
+    assert.match(String(closed["hint"]), /godot_scene_open/);
+    expectError(await callTool(client, "godot_scene_save", { path: "../x.tscn" }), "INVALID_PATH", "escape");
+  });
+});
+
+describe("godot_editor_undo and godot_editor_redo", () => {
+  const tmpRes = "res://scripts/_claude_undo_test.gd";
+  const tmpAbs = path.join(sandboxPath, "scripts", "_claude_undo_test.gd");
+  const first = "extends Node\n";
+  const second = "extends Node2D\n";
+
+  after(async () => {
+    await rm(tmpAbs, { force: true });
+    await rm(tmpAbs + ".uid", { force: true });
+  });
+
+  async function exists(): Promise<boolean> {
+    return readFile(tmpAbs, "utf8").then(() => true, () => false);
+  }
+
+  test("undo removes a written file, a scene save does not bring it back, redo restores it", async (t) => {
+    if (!needsScene(t)) return;
+    expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: first }), "write");
+    assert.equal(await exists(), true);
+
+    const undo = expectOk(await callTool(client, "godot_editor_undo", {}), "undo");
+    assert.equal(undo["requested"], 1);
+    assert.equal(undo["performed"], 1);
+    assert.deepEqual(undo["actions"], [{ history: "global", action: "Claude: write _claude_undo_test.gd" }]);
+    assert.equal(undo["has_redo"], true);
+    assert.equal(typeof undo["has_undo"], "boolean");
+    assert.equal(await exists(), false, "undo deletes the file it created");
+
+    expectOk(await callTool(client, "godot_scene_save", {}), "save after undo");
+    assert.equal(await exists(), false, "the editor's save must not flush the undone script back");
+
+    const redo = expectOk(await callTool(client, "godot_editor_redo", {}), "redo");
+    assert.equal(redo["performed"], 1);
+    assert.deepEqual(redo["actions"], [{ history: "global", action: "Claude: write _claude_undo_test.gd" }]);
+    assert.equal(redo["has_redo"], false);
+    assert.equal(redo["has_undo"], true);
+    assert.equal(await readFile(tmpAbs, "utf8"), first);
+  });
+
+  test("steps walk several actions and stop when the history runs out", async (t) => {
+    if (!needsScene(t)) return;
+    expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: second }), "overwrite");
+    assert.equal(await readFile(tmpAbs, "utf8"), second);
+
+    const back = expectOk(await callTool(client, "godot_editor_undo", { steps: 1 }), "undo overwrite");
+    assert.equal(back["performed"], 1);
+    assert.equal(await readFile(tmpAbs, "utf8"), first, "undo of an overwrite restores the previous text");
+
+    const redoMany = expectOk(await callTool(client, "godot_editor_redo", { steps: 50 }), "redo many");
+    assert.equal(redoMany["requested"], 50);
+    assert.equal(redoMany["performed"], 1, "only one action was undone");
+    assert.equal(await readFile(tmpAbs, "utf8"), second);
+
+    const both = expectOk(await callTool(client, "godot_editor_undo", { steps: 2 }), "undo both");
+    assert.equal(both["performed"], 2);
+    assert.equal(asArray(both["actions"], "actions").length, 2);
+    assert.equal(await exists(), false);
+    assert.equal(both["has_redo"], true);
+  });
+
+  test("rejects steps outside 1..50", async (t) => {
+    if (!needsEditor(t)) return;
+    const res = await client.callTool({ name: "godot_editor_undo", arguments: { steps: 0 } });
+    assert.equal(res.isError, true, "zod rejects steps 0");
   });
 });
 

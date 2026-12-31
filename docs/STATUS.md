@@ -2,13 +2,17 @@
 
 Read this first. Update it at the end of every session.
 
-**Last updated:** 2026-12-31 (session 2)
+**Last updated:** 2026-12-31 (session 3)
 
 ## Where we are
 
 Phase 1, See the project, complete: all nine read-only tools work and are
-tested. Phase 2, Change the project, has started with `godot_script_write`,
-the first mutation, as one undo step (decision 015).
+tested. Phase 2, Change the project, is under way: `godot_script_write`
+(one undo step, decision 015), `godot_scene_open`, `godot_scene_save`, and
+`godot_editor_undo` / `godot_editor_redo`, which drive the editor's own
+Undo and Redo menu items (decision 016). The integration suite now proves
+that undoing a file write removes the file and redo brings it back, through
+the same path as Ctrl+Z.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -26,8 +30,24 @@ Phase 1's exit test is met: from a live Claude Code session,
 `godot_scene_get_tree` described the sandbox scene with nothing pasted
 (2026-12-31).
 
-Observed: after launching the editor the bridge takes roughly ten seconds to
-start listening. A ping in that window returns `BRIDGE_DISCONNECTED`.
+Observed: after launching the editor the bridge takes a few seconds to
+start listening (two on a warm start, about ten cold). A ping in that
+window returns `BRIDGE_DISCONNECTED`.
+
+Observed: the editor's first save of the hand-written `sandbox/scenes/main.tscn`
+normalized it (new scene uid, `unique_id` on every node, script uid). The
+normalized file is committed; later saves leave it unchanged, so
+`godot_scene_save` in tests does not dirty the tree.
+
+Observed: `godot_script_write` used to leave the cached script flagged as
+edited, so the next scene save wrote the tool's text back over the file,
+even after undo removed it or the user edited it externally. Fixed by
+reloading from disk (decision 015 addendum); the integration suite checks
+that a scene save after undo does not recreate the file.
+
+Observed: a GDScript runtime error inside a handler made it return null,
+which the dispatcher used to answer as `{}` with `ok: true`. It now answers
+`INTERNAL_ERROR` and points at `godot_editor_get_log`.
 
 Note: Claude Code starts the `godot` MCP server once per session, so tools
 added mid-session are not visible to the session's own `mcp__godot__*`
@@ -47,28 +67,27 @@ integration suite and confirm from a fresh session.
 - Tools: `godot_ping`, `godot_project_get_info`, `godot_project_list_files`,
   `godot_scene_list_open`, `godot_scene_get_tree`,
   `godot_node_get_properties`, `godot_script_read`, `godot_script_search`,
-  `godot_editor_get_log`, `godot_script_get_errors`, `godot_script_write`
-  (2026-12-31)
+  `godot_editor_get_log`, `godot_script_get_errors`, `godot_script_write`,
+  `godot_scene_open`, `godot_scene_save`, `godot_editor_undo`,
+  `godot_editor_redo` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
 ## In progress
 
-Phase 2 mutations. Done: `godot_script_write`. Order planned: scene open and
-save, then node create, set_property, move, delete, then attach_script and
-connect_signal, then editor undo, redo and select_nodes.
+Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
+undo and redo. Next: node create, set_property, move, delete, then
+attach_script and connect_signal, then select_nodes.
 
 ## Next up
 
-1. `godot_scene_open` and `godot_scene_save`; open also lets the
-   integration suite open `main.tscn` itself instead of relying on editor
-   state
-2. `godot_editor_undo` / `redo` early, so every later mutation test can
-   assert that undo restores the tree
-3. Node mutations: create, set_property (decode side of the codec), move,
-   delete (destructive, `confirm: true`)
-4. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
-5. Consider a short connect retry in `BridgeClient` so a ping during editor
+1. Node mutations: create, set_property (decode side of the codec), move,
+   delete (destructive, `confirm: true`); each test asserts that
+   `godot_editor_undo` restores the tree
+2. `godot_node_attach_script`, `godot_node_connect_signal`,
+   `godot_editor_select_nodes`
+3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
+4. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

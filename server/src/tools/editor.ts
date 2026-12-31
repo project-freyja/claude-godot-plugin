@@ -30,4 +30,48 @@ export function registerEditorTools(server: McpServer, bridge: BridgeClient): vo
     },
     (params) => forward(bridge, "editor.get_log", params),
   );
+
+  server.registerTool(
+    "godot_editor_undo",
+    {
+      title: "Undo the last editor action",
+      description:
+        "Undoes the most recent editor action, the same as Ctrl+Z in the editor: the newest " +
+        "of the global history (file writes) and the current scene's history (node edits). " +
+        "Returns performed (how many steps ran), actions ([{history, action}] with the undone " +
+        "action names), has_undo, has_redo and unsaved_scenes. Use it to revert a tool call " +
+        "that went wrong, or to check that an edit's undo restores the tree.",
+      inputSchema: {
+        steps: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("How many actions to undo. Default 1. Stops early when the history runs out."),
+      },
+    },
+    (params) => forward(bridge, "editor.undo", params),
+  );
+
+  server.registerTool(
+    "godot_editor_redo",
+    {
+      title: "Redo the last undone editor action",
+      description:
+        "Redoes the most recently undone editor action, the same as Ctrl+Shift+Z in the " +
+        "editor. Returns performed, actions ([{history, action}] with the redone action " +
+        "names), has_undo, has_redo and unsaved_scenes.",
+      inputSchema: {
+        steps: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("How many actions to redo. Default 1. Stops early when the history runs out."),
+      },
+    },
+    (params) => forward(bridge, "editor.redo", params),
+  );
 }

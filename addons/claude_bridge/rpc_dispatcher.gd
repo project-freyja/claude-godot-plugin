@@ -59,6 +59,12 @@ func handle_text(raw: String, conn: RefCounted) -> Dictionary:
 	var result: Variant = handler.call(params, conn)
 	if id == null:
 		return {}
+	if result == null:
+		# A GDScript runtime error makes the handler return null. Say so
+		# instead of answering {} as if the call had succeeded.
+		return _error_response(
+			id, INTERNAL_ERROR, "Handler for %s failed with a script error" % method,
+			"Call godot_editor_get_log for the error and its backtrace.")
 	if result is Dictionary and result.has("__error"):
 		var e: Dictionary = result["__error"]
 		return _error_response(

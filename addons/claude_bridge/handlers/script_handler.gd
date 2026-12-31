@@ -197,12 +197,17 @@ func _apply_write(path: String, text: String) -> void:
 	f.close()
 	EditorInterface.get_resource_filesystem().update_file(path)
 	if ResourceLoader.has_cached(path):
-		var res: Resource = ResourceLoader.load(path)
+		# Reload the cached resource from disk rather than setting its
+		# source_code: the load path is what clears the editor's "edited"
+		# flag on the resource. A script left flagged gets written back on
+		# the next scene save, over whatever is on disk by then (decision
+		# 015 addendum). CACHE_MODE_IGNORE makes the script cache re-read
+		# the file into the same object, keeping state like reload(true).
+		var res: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 		if res is Script:
 			var script: Script = res
-			script.source_code = text
-			var err: Error = script.reload(true)
 			_last_write["reloaded"] = true
+			var err: Error = script.reload(true)
 			if err != OK:
 				_last_write["reload_error"] = error_string(err)
 
@@ -211,4 +216,12 @@ func _remove_written(path: String) -> void:
 	_last_write = {"error": OK, "reloaded": false}
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	# The editor keeps a loaded script in its resource cache (the language
+	# server loads every script it checks) and saving any scene flushes
+	# edited cached resources back to disk, which would recreate the file.
+	# Detaching the resource from its path takes it out of the cache.
+	if ResourceLoader.has_cached(path):
+		var cached: Resource = ResourceLoader.load(path)
+		if cached != null:
+			cached.resource_path = ""
 	EditorInterface.get_resource_filesystem().update_file(path)

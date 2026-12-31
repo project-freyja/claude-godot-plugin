@@ -54,4 +54,42 @@ export function registerSceneTools(server: McpServer, bridge: BridgeClient): voi
     },
     (params) => forward(bridge, "scene.get_tree", params),
   );
+
+  server.registerTool(
+    "godot_scene_open",
+    {
+      title: "Open a scene in the editor",
+      description:
+        "Opens a .tscn or .scn file in an editor tab and makes it the current scene, the one " +
+        "the other scene and node tools operate on. A scene that is already open is brought " +
+        "to the front. Returns path, already_open, the root node's name and type, and every " +
+        "open scene. Opening is not a project change, so it is not an undo step.",
+      inputSchema: {
+        path: z
+          .string()
+          .describe("The scene file, as res://scenes/main.tscn or scenes/main.tscn."),
+      },
+    },
+    (params) => forward(bridge, "scene.open", params),
+  );
+
+  server.registerTool(
+    "godot_scene_save",
+    {
+      title: "Save a scene to disk",
+      description:
+        "Saves the current scene with the editor's own save, or a named open scene (which " +
+        "becomes the current one first), or every open scene with all: true. Returns path, " +
+        "saved, was_unsaved and the scenes that still have unsaved changes. Saving writes the " +
+        ".tscn as the editor would and is not an undo step; the edits it saves stay undoable.",
+      inputSchema: {
+        path: z
+          .string()
+          .optional()
+          .describe("An open scene to save. Default: the current scene."),
+        all: z.boolean().optional().describe("Save every open scene instead. Default false."),
+      },
+    },
+    (params) => forward(bridge, "scene.save", params),
+  );
 }

@@ -27,6 +27,7 @@ console.log("tools:", tools.tools.map((t) => t.name).join(", "));
 const calls = [
   ["godot_ping", {}],
   ["godot_project_get_info", {}],
+  ["godot_scene_open", { path: "scenes/main.tscn" }],
   ["godot_scene_list_open", {}],
   ["godot_scene_get_tree", { include_properties: true }],
   ["godot_scene_get_tree", { root: "Player", depth: 0 }],
@@ -45,6 +46,9 @@ const calls = [
   ["godot_script_read", { path: "../CLAUDE.md" }, true],
   ["godot_script_read", { path: "/etc/hosts" }, true],
   ["godot_script_read", { path: "scripts" }, true],
+  ["godot_scene_open", { path: "scenes/missing.tscn" }, true],
+  ["godot_scene_open", { path: "scripts/main.gd" }, true],
+  ["godot_scene_save", { path: "scenes/missing.tscn" }, true],
 ];
 
 let failed = false;

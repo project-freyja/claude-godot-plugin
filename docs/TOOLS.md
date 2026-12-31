@@ -67,9 +67,9 @@ All tools return `{ ok: true, ...result }` or
 | Tool | Status | Purpose |
 | --- | --- | --- |
 | `godot_scene_list_open` | done | Scenes open in editor tabs, which is current. |
-| `godot_scene_open` | planned | Open a `.tscn` in the editor. |
+| `godot_scene_open` | done | Open a `.tscn` or `.scn` in an editor tab and make it current. Params: `path`. See details below. |
 | `godot_scene_get_tree` | done | Node tree of the edited scene as JSON. Params: `root` (NodePath), `depth`, `include_properties`. See details below. |
-| `godot_scene_save` | planned | Save the current scene or a named one. |
+| `godot_scene_save` | done | Save the current scene, a named open scene, or all open scenes. Params: `path`, `all`. See details below. |
 | `godot_scene_create` | planned | New scene with a root node type, saved to a path. |
 | `godot_scene_instantiate` | planned | Instance a PackedScene under a parent node. |
 
@@ -112,7 +112,7 @@ All tools return `{ ok: true, ...result }` or
 | `godot_editor_get_log` | done | Last N lines of the editor Output panel, falling back to the bridge's own log. Params: `count`, `source`. See details below. |
 | `godot_editor_capture_viewport` | planned | Screenshot of the 2D or 3D editor viewport. |
 | `godot_editor_select_nodes` | planned | Set editor selection, so the user sees what Claude is pointing at. |
-| `godot_editor_undo` / `godot_editor_redo` | planned | Step the undo history. |
+| `godot_editor_undo` / `godot_editor_redo` | done | Step the editor's undo history, as Ctrl+Z does. Params: `steps`. See details below. |
 
 ### run
 
@@ -249,7 +249,10 @@ new. If the editor has the script resource cached (attached to a node, open
 in the script editor, or just seen by the filesystem scan) it is reloaded in
 place with state kept, and `reloaded` is `true`; `reload_error` carries the
 Godot error when the new text does not compile. The file is written even
-when it has errors, so Claude can fix them in the next call.
+when it has errors, so Claude can fix them in the next call. The reload
+reads the file back from disk, so the editor never holds a copy it would
+write over a later external edit, and undoing the creation of a file also
+drops its cached resource (decision 015 addendum).
 
 Returns `path`, `written`, `created`, `bytes`, `reloaded`, `reload_error?`
 and `diagnostics`: `{available: true, error_count, warning_count,
@@ -274,6 +277,29 @@ read walks the editor's own controls (`EditorLog` and its `RichTextLabel`),
 which is not a scripting API; if a Godot version moves it, the tool returns
 the addon's ring buffer instead and `source` says `bridge`. Only the panel's
 visible text is read, so active Output filters hide lines here too.
+
+
+### `godot_editor_undo` and `godot_editor_redo`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `steps` | int, 1..50 | 1 | Actions to undo or redo. Stops early when the history runs out. |
+
+The same as Ctrl+Z and Ctrl+Shift+Z in the editor: the bridge triggers
+the Scene menu's Undo and Redo items (decision 016), so the editor picks
+the history to step, the newest of the global history (file writes, project
+settings) and the current scene's history (node edits), and its own
+bookkeeping stays right. Undo in the editor afterwards continues from the
+same point.
+
+Returns `requested`, `performed` (how many steps ran), `actions` (one
+`{history, action}` per step, `history` being `global` or `scene` and
+`action` the name shown in the editor, such as `Claude: write player.gd`),
+`has_undo`, `has_redo` and `unsaved_scenes`. `performed: 0` with an empty
+`actions` means there was nothing to undo or redo.
+
+Errors: `GODOT_ERROR` when the editor's Scene menu cannot be found, which
+means an editor build that lays out its menus differently from Godot 4.7.
 
 ### `godot_scene_list_open`
 
@@ -306,6 +332,49 @@ fields (`name`, `owner`, `script`, `process_*`, `editor_description`) are
 excluded. Use `godot_node_get_properties` for the full set.
 
 Errors: `NOT_FOUND` when no scene is open or `root` does not resolve.
+
+
+### `godot_scene_open`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | A `.tscn` or `.scn` file, as `res://scenes/main.tscn` or `scenes/main.tscn`. |
+
+Opens the scene in an editor tab and makes it the edited scene, the one
+`godot_scene_get_tree`, `godot_node_*` and `godot_scene_save` act on. A
+scene that is already open is brought to the front. Opening changes no
+project file, so it is not an undo step.
+
+Returns `path`, `already_open`, `current` (the edited scene after the
+call), `root: {name, type}` and `scenes` (every open scene).
+
+Errors: `INVALID_PATH` for paths outside `res://` or files that are not
+scenes, `NOT_FOUND` when the file does not exist, `GODOT_ERROR` when the
+editor did not make it current (the scene failed to load; the editor shows
+the error and `godot_editor_get_log` has it).
+
+### `godot_scene_save`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | current scene | An open scene to save. It becomes the current scene first. |
+| `all` | bool | false | Save every open scene instead; `path` is ignored. |
+
+The editor's own save (`EditorInterface.save_scene`), so the `.tscn` is
+written the way the editor writes it: the first save of a hand-written
+scene normalizes it (regenerated `uid`, `unique_id` on every node, resource
+uids). Saving is not an undo step; the edits it saved stay undoable, and
+undoing them marks the scene unsaved again.
+
+Returns `path`, `saved: true`, `was_unsaved` (whether the scene had
+unsaved changes), `current` and `unsaved_scenes` (open scenes that still
+have changes). With `all`: `all: true`, `saved` (the scenes that had
+changes and were written) and `unsaved_scenes`.
+
+Errors: `NOT_FOUND` when no scene is open or `path` is not an open scene
+(call `godot_scene_open` first), `INVALID_PATH`, `GODOT_ERROR` when the
+current scene has never been saved (it has no path and the bridge does not
+show the Save As dialog) or the save failed.
 
 ### `godot_node_get_properties`
 
