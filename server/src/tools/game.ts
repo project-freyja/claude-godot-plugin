@@ -80,4 +80,87 @@ export function registerGameTools(server: McpServer, bridge: BridgeClient): void
       };
     },
   );
+
+  const inputEvent = z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("action"),
+      action: z.string().describe("An Input Map action, such as ui_right or jump."),
+      pressed: z.boolean().optional().describe("true: press and hold until released later; false: release. Omit for a tap."),
+      frames: z.number().int().min(0).max(600).optional().describe("Frames a tap is held. Default 6."),
+      strength: z.number().min(0).max(1).optional().describe("Analog strength for the press. Default 1."),
+    }),
+    z.object({
+      type: z.literal("key"),
+      key: z.string().describe("A Godot key name: A, Space, Escape, Left, Enter, F1 ..."),
+      pressed: z.boolean().optional(),
+      frames: z.number().int().min(0).max(600).optional(),
+      modifiers: z.object({ shift: z.boolean().optional(), ctrl: z.boolean().optional(), alt: z.boolean().optional(), meta: z.boolean().optional() }).optional(),
+    }),
+    z.object({
+      type: z.literal("mouse_button"),
+      button: z.enum(["left", "right", "middle", "wheel_up", "wheel_down", "wheel_left", "wheel_right", "xbutton1", "xbutton2"]).optional().describe("Default left."),
+      position: z.tuple([z.number(), z.number()]).describe("Viewport position [x, y]."),
+      pressed: z.boolean().optional(),
+      frames: z.number().int().min(0).max(600).optional(),
+    }),
+    z.object({
+      type: z.literal("mouse_motion"),
+      position: z.tuple([z.number(), z.number()]).describe("Viewport position [x, y]."),
+      relative: z.tuple([z.number(), z.number()]).optional().describe("Movement since the last motion. Default [0, 0]."),
+    }),
+    z.object({
+      type: z.literal("wait"),
+      frames: z.number().int().min(0).max(600).describe("Idle this many process frames before the next event."),
+    }),
+  ]);
+
+  server.registerTool(
+    "godot_game_send_input",
+    {
+      title: "Send input to the running game",
+      description:
+        "Feeds input events to the running game in order, through Godot's Input singleton, so " +
+        "action state, _input and _unhandled_input all see them as from a device. An action, " +
+        "key or mouse button event without pressed is a tap: press, hold for frames process " +
+        "frames (default 6), release. pressed: true holds it until a later event or call releases " +
+        "it with pressed: false, so keys can overlap. wait idles between events. The call " +
+        "returns after the last event has had a frame: events, frames, frame_start, frame_end, " +
+        "paused. Input to a paused game is seen only by nodes that process while paused.",
+      inputSchema: {
+        events: z.array(inputEvent).min(1).max(64).describe("Events in order."),
+      },
+    },
+    (params) => forward(bridge, "game.send_input", params),
+  );
+
+  server.registerTool(
+    "godot_game_pause",
+    {
+      title: "Pause or resume the running game",
+      description:
+        "Sets the scene tree's paused flag. Paused nodes stop processing and physics; the " +
+        "bridge keeps answering, so the tree, properties and screenshots can be read mid-frame. " +
+        "Returns paused, was_paused and frame.",
+      inputSchema: {
+        paused: z.boolean().optional().describe("true to pause (default), false to resume."),
+      },
+    },
+    (params) => forward(bridge, "game.pause", params),
+  );
+
+  server.registerTool(
+    "godot_game_step",
+    {
+      title: "Advance the paused game by N frames",
+      description:
+        "Runs the game for frames process frames and pauses it again; a running game is paused " +
+        "first, so the call always ends paused. Combine with godot_game_send_input using " +
+        "pressed: true to hold an input through the step. Returns frames, was_paused, paused, " +
+        "frame_start and frame_end.",
+      inputSchema: {
+        frames: z.number().int().min(1).max(600).optional().describe("Process frames to run. Default 1."),
+      },
+    },
+    (params) => forward(bridge, "game.step", params),
+  );
 }

@@ -133,8 +133,8 @@ All tools return `{ ok: true, ...result }` or
 | `godot_game_set_property` | planned | Poke a live value for debugging. |
 | `godot_game_call_method` | planned | Call a method on a live node with args. |
 | `godot_game_capture_screenshot` | done | The root viewport as a downscaled PNG, returned as an MCP image block. Params: `max_width`. See details below. |
-| `godot_game_send_input` | planned | Key, mouse, or action press and release. |
-| `godot_game_pause` / `godot_game_step` | planned | Pause and advance N frames. |
+| `godot_game_send_input` | done | Action, key, mouse and wait events in order, as taps or held halves. Params: `events`. See details below. |
+| `godot_game_pause` / `godot_game_step` | done | Pause or resume the tree; run the paused game N frames. Params: `paused`; `frames`. See details below. |
 | `godot_game_eval` | planned | Run a GDScript expression in the runtime. Destructive. |
 
 ## Tool details
@@ -446,6 +446,53 @@ scene is a few kilobytes at 320 wide and under 10 KB at full size.
 Errors: `GODOT_ERROR` for a headless game, which renders nothing, so
 start it without `headless: true` when screenshots are wanted;
 `RUNTIME_DISCONNECTED` and `TIMEOUT` as for the other game tools.
+
+
+### `godot_game_send_input`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `events` | array, 1..64 | required | Events in order; each an object with `type`. |
+
+Event types:
+
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `action` | `action`, `pressed?`, `frames?`, `strength?` | An Input Map action (`ui_right`, `jump`). |
+| `key` | `key`, `pressed?`, `frames?`, `modifiers?` | A key by Godot name (`A`, `Space`, `Left`, `F1`); mapped to actions by the Input Map as a real key is. `modifiers` is `{shift, ctrl, alt, meta}`. |
+| `mouse_button` | `button?`, `position`, `pressed?`, `frames?` | `left` (default), `right`, `middle`, `wheel_*`, `xbutton1/2` at viewport `[x, y]`. |
+| `mouse_motion` | `position`, `relative?` | One motion event. |
+| `wait` | `frames` | Idle before the next event. |
+
+Without `pressed`, an action, key or mouse button is a tap: press, hold
+`frames` process frames (default 6), release. `pressed: true` sends only
+the press and the input stays held until an event or a later call sends
+`pressed: false`, so inputs overlap and a hold can span a
+`godot_game_step`. Events go through `Input.parse_input_event` inside the
+game (decision 024), so action state, `_input` and `_unhandled_input` see
+them as from a device. The call waits the holds out and one more frame
+so the game has seen the last event, then returns `events`, `frames`
+(waited), `frame_start`, `frame_end` and `paused`. A paused game receives
+the events, but only nodes that process while paused react.
+
+Errors: `GODOT_ERROR` naming the event index for an unknown action, key,
+button or type, or a bad position; nothing is sent when any event is bad.
+`RUNTIME_DISCONNECTED` and `TIMEOUT` as for the other game tools.
+
+### `godot_game_pause` and `godot_game_step`
+
+| Tool | Param | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `godot_game_pause` | `paused` | bool | true | Pause, or resume with false. |
+| `godot_game_step` | `frames` | int, 1..600 | 1 | Process frames to run before pausing again. |
+
+Pause sets `SceneTree.paused`; the runtime keeps answering, so the tree,
+properties and screenshots read a frozen game. Returns `paused`,
+`was_paused`, `frame`. Step unpauses, waits `frames` process frames and
+pauses again, so it always ends paused; a running game is paused first.
+Returns `frames`, `was_paused`, `paused: true`, `frame_start`,
+`frame_end`. Hold an input with `pressed: true` before a step to move
+through it deterministically.
 
 ### `godot_scene_list_open`
 

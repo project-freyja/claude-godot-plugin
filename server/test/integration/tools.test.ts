@@ -40,6 +40,9 @@ const EXPECTED_TOOLS = [
   "godot_game_get_tree",
   "godot_game_get_node",
   "godot_game_capture_screenshot",
+  "godot_game_send_input",
+  "godot_game_pause",
+  "godot_game_step",
 ];
 
 let editor: EditorHandle | null = null;
@@ -687,8 +690,10 @@ describe("phase 2 exit test: build a scene from scratch and undo every step", ()
     assert.ok(onDisk.includes("_claude_exit_test.gd"), "the script is referenced");
 
     // The user presses Ctrl+Z six times: connect, attach, instance, label, player, background.
-    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 10 }), "undo all");
-    assert.equal(undo["performed"], 6, `exactly the six steps Claude took; the scene creation itself is a file, not a step: ${JSON.stringify(undo["actions"])}`);
+    // Exactly six: earlier tests leave their own file writes in the global history, and the
+    // scene's creation is a file, not a step, so a seventh undo would reach past this scene.
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 6 }), "undo all");
+    assert.equal(undo["performed"], 6, JSON.stringify(undo["actions"]));
     assert.deepEqual(
       asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]),
       [
@@ -700,7 +705,7 @@ describe("phase 2 exit test: build a scene from scratch and undo every step", ()
         "Claude: create Background",
       ],
     );
-    assert.equal(undo["has_undo"], false);
+    assert.ok(asArray(undo["actions"], "a").every((a) => asRecord(a, "a")["history"] === "scene"), "all six are scene steps");
     assert.equal(JSON.stringify((await callTool(client, "godot_scene_get_tree", { include_properties: true })).body), empty, "back to the bare root");
     assert.equal(await readFile(scriptAbs, "utf8").then(() => true, () => false), false, "the script file is gone again");
     assert.deepEqual(undo["unsaved_scenes"], [sceneRes], "undone past the save, so the scene is dirty");
@@ -997,6 +1002,76 @@ describe("phase 3 exit test: crash, read the trace, fix, relaunch, screenshot", 
     expectOk(await callTool(client, "godot_editor_redo", { steps: 1 }), "redo the fix");
     assert.equal(await readFile(scriptAbs, "utf8"), fixed);
     expectOk(await callTool(client, "godot_scene_close", {}), "close");
+  });
+});
+
+describe("game input, pause and step", () => {
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+    }
+  });
+
+  async function playerX(): Promise<number> {
+    const node = expectOk(await callTool(client, "godot_game_get_node", { path: "Player", only_modified: true }), "player");
+    const position = asArray(node["properties"], "p").map((p) => asRecord(p, "p")).find((p) => p["name"] === "position");
+    return Number(asRecord(position?.["value"], "value")["x"]);
+  }
+
+  test("input moves the player, pause stops it, step runs it a fixed number of frames", async (t) => {
+    if (!needsEditor(t)) return;
+    expectError(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right" }] }), "RUNTIME_DISCONNECTED", "no game");
+    const started = expectOk(await callTool(client, "godot_run_start", { headless: true }), "start");
+    assert.equal(started["runtime_connected"], true);
+    const x0 = await playerX();
+    assert.equal(x0, 448, "the player starts where the scene puts it");
+
+    // A held action moves the sandbox player (main.gd reads Input.get_vector in _process).
+    const tapped = expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right", frames: 30 }] }), "tap");
+    assert.equal(tapped["events"], 1);
+    assert.equal(tapped["frames"], 31, "30 frames held plus one to flush");
+    assert.equal(Number(tapped["frame_end"]) - Number(tapped["frame_start"]) >= 30, true);
+    assert.equal(tapped["paused"], false);
+    const x1 = await playerX();
+    assert.ok(x1 > x0, `moved right: ${x0} -> ${x1}`);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await playerX(), x1, "released: it stays put");
+
+    // Keys map to actions through the Input Map; a hold spans several calls.
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "key", key: "Left", pressed: true }] }), "hold left");
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "wait", frames: 20 }] }), "wait");
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "key", key: "Left", pressed: false }] }), "release left");
+    const x2 = await playerX();
+    assert.ok(x2 < x1, `moved left: ${x1} -> ${x2}`);
+
+    // Paused: the game's _process does not run, so input changes nothing.
+    const paused = expectOk(await callTool(client, "godot_game_pause", {}), "pause");
+    assert.deepEqual([paused["paused"], paused["was_paused"]], [true, false]);
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right", frames: 30 }] }), "tap while paused");
+    assert.equal(await playerX(), x2, "no movement while paused");
+    assert.equal(expectOk(await callTool(client, "godot_game_get_tree", { depth: 0 }), "tree while paused")["scene_file_path"], "res://scenes/main.tscn");
+
+    // Step: hold the input, run exactly N frames, release.
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right", pressed: true }] }), "hold");
+    const stepped = expectOk(await callTool(client, "godot_game_step", { frames: 20 }), "step");
+    assert.deepEqual([stepped["frames"], stepped["was_paused"], stepped["paused"]], [20, true, true]);
+    assert.equal(Number(stepped["frame_end"]) - Number(stepped["frame_start"]), 20);
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right", pressed: false }] }), "release");
+    const x3 = await playerX();
+    assert.ok(x3 > x2, `stepped right: ${x2} -> ${x3}`);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await playerX(), x3, "still paused after the step");
+
+    const resumed = expectOk(await callTool(client, "godot_game_pause", { paused: false }), "resume");
+    assert.deepEqual([resumed["paused"], resumed["was_paused"]], [false, true]);
+
+    const bad = expectError(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right" }, { type: "action", action: "fly" }] }), "GODOT_ERROR", "unknown action");
+    assert.match(String(bad["message"]), /events\[1\].*fly/);
+    expectError(await callTool(client, "godot_game_send_input", { events: [{ type: "key", key: "NotAKey" }] }), "GODOT_ERROR", "unknown key");
+    const zodRejected = await client.callTool({ name: "godot_game_send_input", arguments: { events: [] } });
+    assert.equal(zodRejected.isError, true, "an empty event list is rejected by the schema");
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop");
   });
 });
 

@@ -37,6 +37,8 @@ var _retry_at_ms: int = 0
 
 
 func _ready() -> void:
+	# Keep answering while the game is paused (godot_game_pause).
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_port = port_from_args(OS.get_cmdline_user_args())
 	if _port == 0 or not OS.has_feature("editor"):
 		set_process(false)

@@ -50,3 +50,37 @@ func test_port_from_args() -> void:
 	eq(ClaudeRuntime.port_from_args(PackedStringArray(["--other", "--claude-bridge-port=70000"])), 0, "out of range")
 	eq(ClaudeRuntime.port_from_args(PackedStringArray(["--claude-bridge-port=abc"])), 0, "not a number")
 	eq(ClaudeRuntime.port_from_args(PackedStringArray()), 0, "absent")
+
+
+func test_build_event_taps_holds_and_releases() -> void:
+	var tap: Dictionary = GameHandler.build_event({"type": "action", "action": "ui_right"})
+	ok(tap["ok"], "tap builds")
+	eq(tap["frames"], 6, "default hold")
+	ok(tap["press"] is InputEventAction and (tap["press"] as InputEventAction).pressed, "press half")
+	ok(tap["release"] is InputEventAction and not (tap["release"] as InputEventAction).pressed, "release half")
+	var hold: Dictionary = GameHandler.build_event({"type": "key", "key": "Space", "pressed": true})
+	ok(hold["ok"], "hold builds")
+	ok(hold["release"] == null and hold["press"] is InputEventKey, "press only")
+	eq((hold["press"] as InputEventKey).keycode, KEY_SPACE, "keycode from name")
+	var release: Dictionary = GameHandler.build_event({"type": "key", "key": "A", "pressed": false, "modifiers": {"shift": true}})
+	ok(release["press"] == null and release["release"] is InputEventKey, "release only")
+	ok((release["release"] as InputEventKey).shift_pressed, "modifier")
+	var click: Dictionary = GameHandler.build_event({"type": "mouse_button", "button": "left", "position": [10, 20], "frames": 2})
+	ok(click["ok"], "click builds")
+	eq((click["press"] as InputEventMouseButton).position, Vector2(10, 20), "click position")
+	eq(click["frames"], 2, "click hold")
+	var motion: Dictionary = GameHandler.build_event({"type": "mouse_motion", "position": {"x": 1, "y": 2}, "relative": [3, 4]})
+	ok(motion["ok"] and motion["release"] == null, "motion is one event")
+	eq((motion["press"] as InputEventMouseMotion).relative, Vector2(3, 4), "relative")
+	var wait: Dictionary = GameHandler.build_event({"type": "wait", "frames": 3})
+	ok(wait["ok"] and wait["kind"] == "wait", "wait builds")
+
+
+func test_build_event_refuses_bad_specs() -> void:
+	ok(not GameHandler.build_event({"type": "action", "action": "nope"})["ok"], "unknown action")
+	ok(not GameHandler.build_event({"type": "key", "key": "NotAKey"})["ok"], "unknown key")
+	ok(not GameHandler.build_event({"type": "mouse_button", "button": "pinky"})["ok"], "unknown button")
+	ok(not GameHandler.build_event({"type": "mouse_button", "position": "here"})["ok"], "bad position")
+	ok(not GameHandler.build_event({"type": "teleport"})["ok"], "unknown type")
+	ok(not GameHandler.build_event({"type": "wait", "frames": 100000})["ok"], "too many frames")
+	ok(not GameHandler.build_event({"type": "action", "action": "ui_up", "pressed": "yes"})["ok"], "pressed not bool")

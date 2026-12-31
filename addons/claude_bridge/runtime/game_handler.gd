@@ -10,6 +10,21 @@ const PropertyReader := preload("res://addons/claude_bridge/property_reader.gd")
 const DEFAULT_DEPTH: int = 10
 const MAX_DEPTH: int = 64
 const DEFAULT_MAX_WIDTH: int = 800
+const DEFAULT_HOLD_FRAMES: int = 6
+const MAX_FRAMES: int = 600
+const MAX_EVENTS: int = 64
+
+const MOUSE_BUTTONS: Dictionary = {
+	"left": MOUSE_BUTTON_LEFT,
+	"right": MOUSE_BUTTON_RIGHT,
+	"middle": MOUSE_BUTTON_MIDDLE,
+	"wheel_up": MOUSE_BUTTON_WHEEL_UP,
+	"wheel_down": MOUSE_BUTTON_WHEEL_DOWN,
+	"wheel_left": MOUSE_BUTTON_WHEEL_LEFT,
+	"wheel_right": MOUSE_BUTTON_WHEEL_RIGHT,
+	"xbutton1": MOUSE_BUTTON_XBUTTON1,
+	"xbutton2": MOUSE_BUTTON_XBUTTON2,
+}
 
 
 func register(dispatcher: RefCounted) -> void:
@@ -17,6 +32,9 @@ func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("game.get_tree", _get_tree)
 	dispatcher.register("game.get_node", _get_node)
 	dispatcher.register("game.capture_screenshot", _capture_screenshot)
+	dispatcher.register("game.send_input", _send_input)
+	dispatcher.register("game.pause", _pause)
+	dispatcher.register("game.step", _step)
 
 
 static func tree() -> SceneTree:
@@ -174,4 +192,182 @@ func _capture_screenshot(params: Dictionary, _conn: RefCounted) -> Dictionary:
 		"bytes": png.size(),
 		"frame": Engine.get_process_frames(),
 		"png_base64": Marshalls.raw_to_base64(png),
+	}
+
+
+## Feeds input events through Input.parse_input_event, which updates action
+## state and dispatches to the scene exactly as a device would. A tap is a
+## press, a hold of `frames` process frames, and a release; `pressed` set
+## explicitly sends just that half, so keys can be held across other calls.
+## A coroutine: it waits the frames out before answering.
+func _send_input(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var raw: Variant = params.get("events", [])
+	if not (raw is Array) or (raw as Array).is_empty():
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "events must be a non-empty array")
+	var specs: Array = raw
+	if specs.size() > MAX_EVENTS:
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "At most %d events per call" % MAX_EVENTS)
+	# Validate everything first so a bad event late in the list changes nothing.
+	var built: Array = []
+	for i: int in specs.size():
+		if not (specs[i] is Dictionary):
+			return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "events[%d] must be an object" % i)
+		var result: Dictionary = build_event(specs[i])
+		if not result["ok"]:
+			return Dispatcher.make_error(
+				Dispatcher.GODOT_ERROR, "events[%d]: %s" % [i, result["error"]], str(result.get("hint", "")))
+		built.append(result)
+	var t: SceneTree = tree()
+	var frame_start: int = Engine.get_process_frames()
+	var frames_waited: int = 0
+	for item: Dictionary in built:
+		var frames: int = item["frames"]
+		if item["kind"] == "wait":
+			for _i: int in frames:
+				await t.process_frame
+			frames_waited += frames
+			continue
+		var press: InputEvent = item.get("press")
+		var release: InputEvent = item.get("release")
+		if press != null:
+			Input.parse_input_event(press)
+		if press != null and release != null:
+			for _i: int in frames:
+				await t.process_frame
+			frames_waited += frames
+		if release != null:
+			Input.parse_input_event(release)
+	# Let the last event be flushed and seen by one frame of the game.
+	await t.process_frame
+	frames_waited += 1
+	return {
+		"events": built.size(),
+		"frames": frames_waited,
+		"frame_start": frame_start,
+		"frame_end": Engine.get_process_frames(),
+		"paused": t.paused,
+	}
+
+
+## Turns one event spec into {ok, kind, press, release, frames} or
+## {ok: false, error, hint}. Static and tree-free so it can be tested.
+static func build_event(spec: Dictionary) -> Dictionary:
+	var kind: String = str(spec.get("type", ""))
+	var frames: int = int(spec.get("frames", DEFAULT_HOLD_FRAMES))
+	if frames < 0 or frames > MAX_FRAMES:
+		return {"ok": false, "error": "frames must be 0..%d" % MAX_FRAMES}
+	var pressed: Variant = spec.get("pressed", null)
+	if pressed != null and not (pressed is bool):
+		return {"ok": false, "error": "pressed must be true, false or absent"}
+	match kind:
+		"wait":
+			return {"ok": true, "kind": kind, "frames": frames}
+		"action":
+			var action: String = str(spec.get("action", ""))
+			if not InputMap.has_action(action):
+				return {"ok": false, "error": "Unknown action '%s'" % action,
+					"hint": "Actions come from the project's Input Map; built-ins include ui_left, ui_right, ui_up, ui_down and ui_accept."}
+			var strength: float = clampf(float(spec.get("strength", 1.0)), 0.0, 1.0)
+			return _halves(kind, pressed, frames, func(down: bool) -> InputEvent:
+				var ev := InputEventAction.new()
+				ev.action = action
+				ev.pressed = down
+				ev.strength = strength if down else 0.0
+				return ev)
+		"key":
+			var name: String = str(spec.get("key", ""))
+			var keycode: Key = OS.find_keycode_from_string(name)
+			if keycode == KEY_NONE:
+				return {"ok": false, "error": "Unknown key '%s'" % name,
+					"hint": "Use Godot key names such as A, Space, Escape, Left, Enter or F1."}
+			var mods: Dictionary = spec.get("modifiers", {}) if spec.get("modifiers") is Dictionary else {}
+			return _halves(kind, pressed, frames, func(down: bool) -> InputEvent:
+				var ev := InputEventKey.new()
+				ev.keycode = keycode
+				ev.physical_keycode = keycode
+				ev.key_label = keycode
+				ev.pressed = down
+				ev.shift_pressed = bool(mods.get("shift", false))
+				ev.ctrl_pressed = bool(mods.get("ctrl", false))
+				ev.alt_pressed = bool(mods.get("alt", false))
+				ev.meta_pressed = bool(mods.get("meta", false))
+				return ev)
+		"mouse_button":
+			var button_name: String = str(spec.get("button", "left"))
+			if not MOUSE_BUTTONS.has(button_name):
+				return {"ok": false, "error": "Unknown mouse button '%s'" % button_name,
+					"hint": "One of: %s" % ", ".join(MOUSE_BUTTONS.keys())}
+			var pos: Dictionary = _vector2(spec.get("position", [0, 0]))
+			if not pos["ok"]:
+				return pos
+			var position: Vector2 = pos["value"]
+			var button: MouseButton = MOUSE_BUTTONS[button_name]
+			return _halves(kind, pressed, frames, func(down: bool) -> InputEvent:
+				var ev := InputEventMouseButton.new()
+				ev.button_index = button
+				ev.position = position
+				ev.global_position = position
+				ev.pressed = down
+				return ev)
+		"mouse_motion":
+			var pos: Dictionary = _vector2(spec.get("position", [0, 0]))
+			if not pos["ok"]:
+				return pos
+			var rel: Dictionary = _vector2(spec.get("relative", [0, 0]))
+			if not rel["ok"]:
+				return rel
+			var ev := InputEventMouseMotion.new()
+			ev.position = pos["value"]
+			ev.global_position = pos["value"]
+			ev.relative = rel["value"]
+			return {"ok": true, "kind": kind, "press": ev, "release": null, "frames": 0}
+		_:
+			return {"ok": false, "error": "Unknown event type '%s'" % kind,
+				"hint": "One of: action, key, mouse_button, mouse_motion, wait."}
+
+
+## A tap (pressed absent) gets both halves; pressed true or false gets one.
+static func _halves(kind: String, pressed: Variant, frames: int, make: Callable) -> Dictionary:
+	if pressed == null:
+		return {"ok": true, "kind": kind, "press": make.call(true), "release": make.call(false), "frames": frames}
+	if bool(pressed):
+		return {"ok": true, "kind": kind, "press": make.call(true), "release": null, "frames": 0}
+	return {"ok": true, "kind": kind, "press": null, "release": make.call(false), "frames": 0}
+
+
+static func _vector2(raw: Variant) -> Dictionary:
+	if raw is Array and (raw as Array).size() == 2 and (raw[0] is float or raw[0] is int) and (raw[1] is float or raw[1] is int):
+		return {"ok": true, "value": Vector2(float(raw[0]), float(raw[1]))}
+	if raw is Dictionary and (raw as Dictionary).has("x") and (raw as Dictionary).has("y"):
+		return {"ok": true, "value": Vector2(float(raw["x"]), float(raw["y"]))}
+	return {"ok": false, "error": "position and relative must be [x, y]"}
+
+
+## Pauses or resumes the scene tree. The runtime itself keeps running.
+func _pause(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var t: SceneTree = tree()
+	var was: bool = t.paused
+	t.paused = bool(params.get("paused", true))
+	return {"paused": t.paused, "was_paused": was, "frame": Engine.get_process_frames()}
+
+
+## Runs the paused game for N process frames, then pauses it again. A
+## coroutine. A running game is paused first, so the call always ends paused.
+func _step(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var frames: int = int(params.get("frames", 1))
+	if frames < 1 or frames > MAX_FRAMES:
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "frames must be 1..%d" % MAX_FRAMES)
+	var t: SceneTree = tree()
+	var was: bool = t.paused
+	var frame_start: int = Engine.get_process_frames()
+	t.paused = false
+	for _i: int in frames:
+		await t.process_frame
+	t.paused = true
+	return {
+		"frames": frames,
+		"was_paused": was,
+		"paused": true,
+		"frame_start": frame_start,
+		"frame_end": Engine.get_process_frames(),
 	}

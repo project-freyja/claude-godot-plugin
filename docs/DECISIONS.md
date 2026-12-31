@@ -412,3 +412,26 @@ notification method: nothing standard would deliver it.
 once its last line has had 60 ms to arrive, since Godot prints the
 header, the `at:` line and the backtrace as separate writes. The
 notifications cost nothing when ignored.
+
+## 024. 2026-12-31. Game input goes through `Input.parse_input_event`, timed in frames
+
+**Context.** Input could be faked by setting `Input.action_press` state,
+by calling the game's handlers directly, or by feeding real events. Games
+read input three ways: polled action state, `_input` callbacks and
+`_unhandled_input` through the viewport.
+
+**Decision.** `godot_game_send_input` builds `InputEvent` objects and
+hands them to `Input.parse_input_event`, which updates action state and
+dispatches through the viewport, the same path a device takes; a key
+event therefore triggers the actions the Input Map binds it to. Holds
+are measured in process frames, not milliseconds, and the runtime waits
+the frames out before answering, so a sequence is deterministic and a
+`pressed: true` hold can be carried across `godot_game_step`. The
+`ClaudeRuntime` autoload processes while the tree is paused so pause,
+step and reads work on a frozen game.
+
+**Consequences.** No per-game hooks: any Godot input handling works.
+Frame-based timing means wall-clock duration varies with the frame rate
+(a headless game runs unthrottled). Mouse events carry a position but
+do not move the OS cursor, so hover effects that depend on the real
+pointer are not exercised.

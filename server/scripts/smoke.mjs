@@ -65,6 +65,9 @@ const calls = [
   ["godot_game_get_tree", {}, true],
   ["godot_game_get_node", { path: "Player" }, true],
   ["godot_game_capture_screenshot", {}, true],
+  ["godot_game_send_input", { events: [{ type: "action", action: "ui_right" }] }, true],
+  ["godot_game_pause", {}, true],
+  ["godot_game_step", { frames: 2 }, true],
 ];
 
 let failed = false;

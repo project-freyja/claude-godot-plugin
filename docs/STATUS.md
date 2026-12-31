@@ -41,6 +41,13 @@ node, and a 320x180 PNG of the window comes back (2026-12-31).
 and the server sends runtime errors and the exit as MCP log
 notifications (decision 023). Phase 3 is complete.
 
+Phase 4, Play it, is under way: `godot_game_send_input` feeds action,
+key, mouse and wait events through `Input.parse_input_event` with holds
+in frames, and `godot_game_pause` and `godot_game_step` freeze and
+advance the game (decision 024). The integration suite moves the sandbox
+player right and left, shows a paused game ignoring input, and steps it
+20 frames with an action held.
+
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
 through a small LSP client in the Node server (decision 014). Structured
@@ -108,7 +115,9 @@ integration suite and confirm from a fresh session.
   `godot_scene_create`, `godot_scene_instantiate`, `godot_scene_close`,
   `godot_editor_select_nodes`, `godot_run_start`, `godot_run_stop`,
   `godot_run_status`, `godot_run_get_output`, `godot_game_get_tree`,
-  `godot_game_get_node`, `godot_game_capture_screenshot` (2026-12-31)
+  `godot_game_get_node`, `godot_game_capture_screenshot`,
+  `godot_game_send_input`, `godot_game_pause`, `godot_game_step`
+  (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
@@ -117,14 +126,15 @@ integration suite and confirm from a fresh session.
 Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
 undo and redo, every node tool, scene create, instantiate and close,
 select_nodes, the four run tools, the live game tree and node tools, and
-screenshots through the runtime autoload, and a waiting output read with
-log notifications. Phases 1 to 3 are complete; Phase 4, Play it, is next.
+screenshots through the runtime autoload, a waiting output read with log
+notifications, and game input, pause and step. Phases 1 to 3 are
+complete; Phase 4 needs live property writes and method calls, then its
+exit test.
 
 ## Next up
 
-1. Phase 4, Play it: `godot_game_send_input`, `godot_game_pause` and
-   `godot_game_step`, `godot_game_set_property`, `godot_game_call_method`,
-   then its exit test: move the player, reach a trigger, report from
+1. `godot_game_set_property` and `godot_game_call_method`, then Phase 4's
+   exit test: move the player, reach a trigger, report what happened from
    screenshots alone
 2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
 3. Consider a short connect retry in `BridgeClient` so a ping during editor
