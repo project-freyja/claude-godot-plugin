@@ -38,6 +38,15 @@ async function main(): Promise<void> {
     } catch {
       return null;
     }
+  }, async () => {
+    // Files saved since the editor's last scan have no entry in the UID
+    // cache a game reads; the scan writes it (decision 028).
+    try {
+      const scan = await bridge.call("editor.scan_sources", { wait_ms: 5000 }, 8000);
+      log.info(`source scan before launch: ${JSON.stringify(scan)}`);
+    } catch (err) {
+      log.warn(`source scan before launch skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
   });
   const server = new McpServer({ name: "claude-godot-mcp", version: "0.1.0" }, { capabilities: { logging: {} } });
   registerAllTools(server, bridge, lsp, runner);

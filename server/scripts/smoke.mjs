@@ -82,6 +82,7 @@ const calls = [
   ["godot_resource_create", { type: "Gradient", path: "../x.tres" }, true],
   ["godot_resource_set_property", { path: "res://scenes/main.tscn", properties: { x: 1 } }, true],
   ["godot_resource_get_import_settings", { path: "res://scripts/main.gd" }, true],
+  ["godot_script_get_class_info", { class: "NotAClass" }, true],
   ["godot_game_call_method", { path: ".", method: "get_child_count" }, true],
 ];
 

@@ -16,6 +16,7 @@ func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("editor.undo", _undo)
 	dispatcher.register("editor.redo", _redo)
 	dispatcher.register("editor.select_nodes", _select_nodes)
+	dispatcher.register("editor.scan_sources", _scan_sources)
 
 
 ## Last N lines of the Output panel. The panel's text is read from the
@@ -220,3 +221,25 @@ func _select_nodes(params: Dictionary, _conn: RefCounted) -> Dictionary:
 		if node == scene_root or scene_root.is_ancestor_of(node):
 			selected.append(String(scene_root.get_path_to(node)))
 	return {"selected": selected, "missing": missing}
+
+
+## Rescans changed sources, which is what the editor's own Play does first.
+## The scan writes the UID cache a launched game reads, so files the
+## bridge saved since the last scan resolve by uid (decision 028). A
+## coroutine: waits for the scan up to wait_ms.
+func _scan_sources(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var wait_ms: int = clampi(int(params.get("wait_ms", 5000)), 0, 60000)
+	var fs: EditorFileSystem = EditorInterface.get_resource_filesystem()
+	var tree: SceneTree = EditorInterface.get_base_control().get_tree()
+	var t0: int = Time.get_ticks_msec()
+	# A scan already in progress makes scan_sources queue this one for later,
+	# while is_scanning can read false in between; the signal fires when the
+	# scan that includes this request has finished.
+	var done: Array[bool] = [false]
+	var on_done: Callable = func(_exist: bool) -> void: done[0] = true
+	fs.sources_changed.connect(on_done)
+	fs.scan_sources()
+	while not done[0] and Time.get_ticks_msec() - t0 < wait_ms:
+		await tree.process_frame
+	fs.sources_changed.disconnect(on_done)
+	return {"scanned": done[0], "ms": Time.get_ticks_msec() - t0}

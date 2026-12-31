@@ -99,7 +99,7 @@ All tools return `{ ok: true, ...result }` or
 | `godot_script_write` | done | Write a text source file as one undo step, reload it if loaded, return the editor's diagnostics for the new text. Params: `path`, `text`, `check_only`. See details below. |
 | `godot_script_get_errors` | done | Parse and analysis errors and warnings across the project, a directory or one file, from the editor's language server. Params: `path`, `glob`, `include_warnings`, `max_files`. See details below. |
 | `godot_script_search` | done | Regex search over project text files, `.gd` by default. Params: `pattern`, `path`, `glob`, `case_sensitive`, `context`, `max_results`. See details below. |
-| `godot_script_get_class_info` | planned | Methods, properties, signals of a built-in class, from `ClassDB`. |
+| `godot_script_get_class_info` | done | Properties, methods, signals, enums and constants of an engine class or a script. Params: `class`, `include_inherited`, `filter`. See details below. |
 
 ### resource
 
@@ -297,6 +297,30 @@ Read-only. Parses `<path>.import` and returns `path`, `importer`,
 the Import dock shows them, `compress/mode`, `mipmaps/generate` ...).
 Errors: `NOT_FOUND` when the file has no `.import` sidecar.
 
+### `godot_script_get_class_info`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `class` | string | required | An engine class (`Node2D`), a global `class_name`, or a `res://` or project-relative script path. |
+| `include_inherited` | bool | false | Also the members of ancestor classes. |
+| `filter` | string | none | Keep only members whose name contains this, case-insensitive. |
+
+Read-only. For an engine class: `kind: "engine"`, `api` (`core`,
+`editor`, `extension`), `parent`, `inherits` (the chain up to
+`Object`), `instantiable`, `is_node`, `is_resource`, `properties`
+(`{name, type, hint?}`), `methods` (`{name, args: [{name, type,
+default?}], returns, flags?}` with flags among `static`, `virtual`,
+`const`, `vararg`), `signals` (`{name, args}`), `enums` (name to
+constant map) and `constants` (integer constants outside enums). Types
+are Variant type names, class names for objects and enum names for enum
+properties; `Variant` where anything goes and `void` for no return.
+For a script: `kind: "script"`, `path`, `global_class`, `extends` (the
+base script's path or the engine base), `base_class`, `is_tool`, and
+its own `properties`, `methods`, `signals` and `constants`; with
+`include_inherited` also `inherited_properties`, `inherited_methods` and
+`inherited_signals` from the engine base. Errors: `NOT_FOUND` for an
+unknown class or script.
+
 ### `godot_script_read`
 
 | Param | Type | Default | Meaning |
@@ -472,6 +496,10 @@ Errors: `GODOT_ERROR` when a game is already running; `INVALID_PATH` and
 `NOT_FOUND` for the scene (the game loads it from disk, so save first);
 `BRIDGE_DISCONNECTED` when no binary is configured and the editor is not
 there to ask.
+
+Before the spawn the editor rescans changed sources, as its own Play
+does, so files saved since its last scan resolve by uid in the game
+(decision 028); without an editor the launch goes ahead anyway.
 
 ### `godot_run_stop`
 

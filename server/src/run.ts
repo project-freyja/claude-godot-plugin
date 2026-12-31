@@ -205,11 +205,14 @@ export class GameRunner {
    * @param resolveBinary the Godot executable to launch, or an error
    * @param runtimeConnected whether the editor sees the game's ClaudeRuntime
    *   connected; null when the editor cannot be asked
+   * @param prepare run by the editor before the game spawns (a source scan,
+   *   as its own Play does); failures are ignored
    */
   constructor(
     private readonly config: Config,
     private readonly resolveBinary: () => Promise<string | ToolError>,
-      private readonly runtimeConnected: () => Promise<boolean | null> = async () => null,
+    private readonly runtimeConnected: () => Promise<boolean | null> = async () => null,
+    private readonly prepare: () => Promise<void> = async () => {},
   ) {}
 
   private listeners: RunEventHandler[] = [];
@@ -284,6 +287,7 @@ export class GameRunner {
     if (scene) args.push(scene);
     for (const a of options.args ?? []) args.push(a);
     args.push("--", `--claude-bridge-port=${this.config.bridgePort}`);
+    await this.prepare();
 
     this.buffer = new OutputBuffer();
     this.lastEmittedErrorSeq = 0;

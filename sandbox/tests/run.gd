@@ -9,6 +9,7 @@ const TESTS: Array[String] = [
 	"res://tests/test_property_writer.gd",
 	"res://tests/test_game_handler.gd",
 	"res://tests/test_input_event_codec.gd",
+	"res://tests/test_class_handler.gd",
 ]
 
 var _done: bool = false

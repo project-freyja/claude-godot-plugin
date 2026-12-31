@@ -219,4 +219,25 @@ export function registerScriptTools(server: McpServer, bridge: BridgeClient, lsp
       return toMcp(ok({ ...written.result, diagnostics }));
     },
   );
+
+  server.registerTool(
+    "godot_script_get_class_info",
+    {
+      title: "Describe an engine class or a script",
+      description:
+        "What ClassDB knows about an engine class (Node2D, TileMapLayer, StandardMaterial3D): " +
+        "parent chain, whether it can be instantiated, properties with types and hints, methods " +
+        "with typed args, defaults and return types, signals, enums and constants. For a global " +
+        "class_name or a res:// script path: the script's own members and base class, with " +
+        "inherited_* from the engine base when include_inherited. Own members only by default; " +
+        "filter keeps names containing the text. Use it to find the right property or method " +
+        "before calling the node, resource or game tools.",
+      inputSchema: {
+        class: z.string().describe("Engine class name, global class_name, or res:// path of a script."),
+        include_inherited: z.boolean().optional().describe("Also members of ancestor classes. Default false: the class's own."),
+        filter: z.string().optional().describe("Keep only members whose name contains this, case-insensitive."),
+      },
+    },
+    (params) => forward(bridge, "script.get_class_info", params),
+  );
 }

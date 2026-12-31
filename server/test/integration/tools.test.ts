@@ -57,6 +57,7 @@ const EXPECTED_TOOLS = [
   "godot_resource_create",
   "godot_resource_set_property",
   "godot_resource_get_import_settings",
+  "godot_script_get_class_info",
 ];
 
 let editor: EditorHandle | null = null;
@@ -1439,6 +1440,110 @@ describe("resource tools", () => {
     assert.match(await readFile(path.join(dirAbs, "_claude_mat.tres"), "utf8"), /roughness = 0\.3/, "redo recreates the material as first saved");
     expectOk(await callTool(client, "godot_editor_undo", { steps: 1 }), "undo again");
     assert.equal(existsSync(path.join(dirAbs, "_claude_mat.tres")), false);
+  });
+});
+
+describe("phase 5 exit test: class info guides a material, a tileset and an input action into a level", () => {
+  // The Phase 5 "done when" from docs/PROJECT_PLAN.md: Claude can create a material, a tileset
+  // and an input action. Here they are made, wired into a scene found through class info, and
+  // proven by a launched game that loads both files and reacts to the action.
+  const sceneRes = "res://scenes/_claude_phase5.tscn";
+  const sceneAbs = path.join(sandboxPath, "scenes", "_claude_phase5.tscn");
+  const scriptAbs = path.join(sandboxPath, "scripts", "_claude_phase5.gd");
+  const dirAbs = path.join(sandboxPath, "resources");
+
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+      const open = await callTool(client, "godot_scene_list_open");
+      if (asArray(open.body["scenes"] ?? [], "scenes").includes(sceneRes)) {
+        await callTool(client, "godot_scene_close", { path: sceneRes, discard_changes: true });
+      }
+      await callTool(client, "godot_scene_open", { path: "res://scenes/main.tscn" });
+      const actions = await callTool(client, "godot_input_list_actions", {});
+      if (asArray(actions.body["actions"] ?? [], "a").some((a) => asRecord(a, "a")["name"] === "_claude_interact")) {
+        await callTool(client, "godot_input_remove_action", { name: "_claude_interact" });
+      }
+    }
+    for (const f of [sceneAbs, scriptAbs, scriptAbs + ".uid"]) await rm(f, { force: true });
+    await rm(dirAbs, { recursive: true, force: true });
+  });
+
+  test("the level loads both resources and reacts to the new action", async (t) => {
+    if (!needsEditor(t)) return;
+    // Class info says where a tileset and a material go, and what a script can override.
+    const layer = expectOk(await callTool(client, "godot_script_get_class_info", { class: "TileMapLayer", filter: "tile_set" }), "TileMapLayer");
+    assert.deepEqual(asArray(layer["properties"], "p").map((p) => asRecord(p, "p")), [{ name: "tile_set", type: "TileSet", hint: "TileSet" }]);
+    const mesh = expectOk(await callTool(client, "godot_script_get_class_info", { class: "MeshInstance3D", include_inherited: true, filter: "material_override" }), "MeshInstance3D");
+    assert.ok(asArray(mesh["properties"], "p").some((p) => asRecord(p, "p")["name"] === "material_override"), "material_override is inherited from GeometryInstance3D");
+    assert.deepEqual(mesh["inherits"], ["GeometryInstance3D", "VisualInstance3D", "Node3D", "Node", "Object"]);
+    const material = expectOk(await callTool(client, "godot_script_get_class_info", { class: "StandardMaterial3D", include_inherited: true, filter: "albedo" }), "StandardMaterial3D");
+    assert.ok(asArray(material["properties"], "p").some((p) => asRecord(p, "p")["name"] === "albedo_color"));
+    const node = expectOk(await callTool(client, "godot_script_get_class_info", { class: "Node", filter: "_process" }), "Node");
+    const process = asArray(node["methods"], "m").map((m) => asRecord(m, "m")).find((m) => m["name"] === "_process");
+    assert.deepEqual(process, { name: "_process", args: [{ name: "delta", type: "float" }], returns: "void", flags: ["virtual"] });
+    const own = expectOk(await callTool(client, "godot_script_get_class_info", { class: "scripts/main.gd" }), "script by path");
+    assert.deepEqual([own["kind"], own["base_class"]], ["script", "Node2D"]);
+    assert.ok(asArray(own["methods"], "m").some((m) => asRecord(m, "m")["name"] === "_process"));
+    expectError(await callTool(client, "godot_script_get_class_info", { class: "NotAClass" }), "NOT_FOUND", "unknown");
+
+    // The three things Phase 5 asks for.
+    const mat = expectOk(await callTool(client, "godot_resource_create", { type: "StandardMaterial3D", path: "resources/_claude_exit_mat.tres", properties: { albedo_color: "2ecc71" } }), "material");
+    const tiles = expectOk(await callTool(client, "godot_resource_create", { type: "TileSet", path: "resources/_claude_exit_tiles.tres", properties: { tile_size: [16, 16] } }), "tileset");
+    const action = expectOk(await callTool(client, "godot_input_set_action", { name: "_claude_interact", events: [{ type: "key", key: "E" }] }), "action");
+    assert.equal(action["created"], true);
+
+    // Wire them into a scene.
+    expectOk(await callTool(client, "godot_scene_create", { path: "scenes/_claude_phase5.tscn", root_type: "Node", root_name: "Level" }), "scene");
+    expectOk(await callTool(client, "godot_node_create", { type: "TileMapLayer", name: "Ground", properties: { tile_set: { $type: "Resource", path: tiles["path"] } } }), "ground");
+    expectOk(await callTool(client, "godot_node_create", {
+      type: "MeshInstance3D",
+      name: "Prop",
+      properties: { mesh: { $type: "Resource", class: "BoxMesh" }, material_override: { $type: "Resource", path: mat["path"] } },
+    }), "prop");
+    const script =
+      "extends Node\n\n\n" +
+      "func _ready() -> void:\n" +
+      '\tprint("level: tiles ", $Ground.tile_set.resource_path, " mat ", $Prop.material_override.resource_path)\n\n\n' +
+      "func _process(_delta: float) -> void:\n" +
+      '\tif Input.is_action_just_pressed("_claude_interact"):\n' +
+      '\t\tprint("level: interact")\n';
+    const attached = expectOk(await callTool(client, "godot_node_attach_script", { path: ".", script: "scripts/_claude_phase5.gd", text: script }), "attach");
+    assert.equal(asRecord(attached["diagnostics"], "d")["error_count"], 0);
+    expectOk(await callTool(client, "godot_scene_save", {}), "save");
+    const sceneText = await readFile(sceneAbs, "utf8");
+    assert.match(sceneText, /ext_resource type="TileSet"[^\n]*path="res:\/\/resources\/_claude_exit_tiles\.tres"/);
+    assert.match(sceneText, /ext_resource type="Material"[^\n]*path="res:\/\/resources\/_claude_exit_mat\.tres"/, "typed by the slot it fills");
+    assert.match(sceneText, /sub_resource type="BoxMesh"/);
+
+    // The game loads both files and reacts to the action.
+    expectOk(await callTool(client, "godot_run_start", { scene: "scenes/_claude_phase5.tscn", headless: true }), "launch");
+    const ready = expectOk(await callTool(client, "godot_run_get_output", { wait_ms: 10_000 }), "ready line");
+    const lines = (): Promise<string[]> =>
+      callTool(client, "godot_run_get_output", { count: 50 }).then((r) => asArray(r.body["lines"], "l").map((l) => String(asRecord(l, "l")["text"])));
+    assert.ok((await lines()).includes("level: tiles res://resources/_claude_exit_tiles.tres mat res://resources/_claude_exit_mat.tres"), JSON.stringify(ready["lines"]));
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "key", key: "E" }] }), "press E");
+    const reacted = expectOk(await callTool(client, "godot_run_get_output", { after: Number(ready["next"]), wait_ms: 5000 }), "reaction");
+    assert.equal(reacted["timed_out"], false);
+    assert.ok((await lines()).includes("level: interact"), "the key reached the action");
+    const stopped = expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+    assert.equal(stopped["errors_total"], 0, "no runtime errors");
+
+    // Every step undone: the scene steps, the action and the two files.
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 6 }), "undo");
+    assert.deepEqual(asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]), [
+      "Claude: attach new _claude_phase5.gd to Level",
+      "Claude: create Prop",
+      "Claude: create Ground",
+      "Claude: add input action _claude_interact",
+      "Claude: create _claude_exit_tiles.tres",
+      "Claude: create _claude_exit_mat.tres",
+    ]);
+    assert.equal(existsSync(path.join(dirAbs, "_claude_exit_mat.tres")), false);
+    assert.equal(expectOk(await callTool(client, "godot_input_list_actions", {}), "actions")["count"], 0);
+    assert.equal(asArray(expectOk(await callTool(client, "godot_scene_get_tree", {}), "tree")["children"] ?? [], "c").length, 0, "bare root again");
+    expectOk(await callTool(client, "godot_scene_close", { discard_changes: true }), "close");
   });
 });
 

@@ -507,3 +507,23 @@ resource would need the script set after creation, which is a later
 tool. Inline sub-resource properties are set with `Object.set`, not the
 writer, so they take tagged values only. Import settings are read, not
 written: changing them means a reimport, which the editor owns.
+
+## 028. 2026-12-31. The runner asks the editor to scan sources before launching
+
+**Context.** The Phase 5 exit test launched a scene referencing two
+`.tres` files the bridge had just saved, and the game warned `invalid
+UID ... using text path instead` for both. The editor assigns a uid
+when a file is saved and keeps it in memory; the `.godot/uid_cache.bin`
+a game process reads is written by the editor's filesystem scan. The
+editor's own Play runs `scan_changes` first, which the bridge's spawned
+game (decision 020) did not.
+
+**Decision.** `godot_run_start` calls `editor.scan_sources` before
+spawning: `EditorFileSystem.scan_sources()`, waited on up to 5 s. A
+failure or a missing editor is logged and the launch goes ahead, since
+the fallback to text paths still works.
+
+**Consequences.** A launch costs a source scan, milliseconds on the
+sandbox and proportional to changed files elsewhere. Scenes and
+resources the bridge saves resolve by uid in the game as they do in
+the editor.
