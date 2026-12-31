@@ -7,6 +7,7 @@ import { registerGameTools } from "./game.js";
 import { registerNodeTools } from "./node.js";
 import { registerPing } from "./ping.js";
 import { registerProjectTools } from "./project.js";
+import { registerResourceTools } from "./resource.js";
 import { registerRunTools } from "./run.js";
 import { registerSceneTools } from "./scene.js";
 import { registerScriptTools } from "./script.js";
@@ -15,6 +16,7 @@ import { registerScriptTools } from "./script.js";
 export function registerAllTools(server: McpServer, bridge: BridgeClient, lsp: LspClient, runner: GameRunner): void {
   registerPing(server, bridge);
   registerProjectTools(server, bridge);
+  registerResourceTools(server, bridge);
   registerSceneTools(server, bridge);
   registerNodeTools(server, bridge, lsp);
   registerScriptTools(server, bridge, lsp);

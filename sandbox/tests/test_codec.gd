@@ -128,3 +128,16 @@ func _round_trip(value: Variant, label: String) -> void:
 	var e: Variant = Codec.encode(value)
 	ok(e is Dictionary and e.get("$type") == label, "%s tagged" % label)
 	eq(Codec.decode(e), value, "%s round trip" % label)
+
+
+func test_inline_resource_decodes_with_properties() -> void:
+	var g: Variant = Codec.decode({"$type": "Resource", "class": "Gradient", "properties": {
+		"offsets": [0.0, 1.0],
+		"colors": [{"$type": "Color", "r": 1, "g": 0, "b": 0}, {"$type": "Color", "r": 0, "g": 0, "b": 1}],
+	}})
+	ok(g is Gradient, "a Gradient is made")
+	eq((g as Gradient).get_point_count(), 2, "points set")
+	eq((g as Gradient).get_color(1), Color(0, 0, 1), "colors set")
+	eq(Codec.decode({"$type": "Resource", "class": "Node2D"}), null, "a Node is not a resource")
+	eq(Codec.decode({"$type": "Resource", "class": "Nope"}), null, "unknown class")
+	eq(Codec.decode({"$type": "Resource", "path": "res://nope.tres"}), null, "missing path")

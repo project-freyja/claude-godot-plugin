@@ -105,10 +105,10 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_resource_read` | planned | Read a `.tres` or inspect a resource's properties. |
-| `godot_resource_create` | planned | Create a resource of a type with properties, save to path. |
-| `godot_resource_set_property` | planned | Modify a saved resource. |
-| `godot_resource_get_import_settings` | planned | Import options for an asset. |
+| `godot_resource_read` | done | Load a resource file or imported asset and list its properties. Params: `path`, `only_modified`. See details below. |
+| `godot_resource_create` | done | Make a resource of an engine class with properties and save it as `.tres`/`.res`, as an undo step. Params: `type`, `path`, `properties`. See details below. |
+| `godot_resource_set_property` | done | Set properties on a saved resource and save it, as an undo step. Params: `path`, `properties`. See details below. |
+| `godot_resource_get_import_settings` | done | Importer, type and options from an asset's `.import` file. Params: `path`. See details below. |
 
 ### editor
 
@@ -236,6 +236,66 @@ bindings are for every device, as the editor makes them. A game must be
 launched after the change to know a new action. Errors: `GODOT_ERROR`
 naming the event index for a bad binding, for an empty binding list or
 for removing a built-in action; `NOT_FOUND` for a missing action.
+
+### `godot_resource_read`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | `res://` or project-relative path of a `.tres`, `.res` or imported asset. |
+| `only_modified` | bool | false | Only properties that differ from the class default. |
+
+Loads the resource and describes it as `godot_node_get_properties`
+describes a node: `properties` entries with `name`, `type`, `value`,
+`modified`, `default` (when modified), `hint`, `hint_string`. A property
+holding another resource shows a `Resource` reference with its class
+and, for a file, its path. Returns `path`, `class`, `script` (path or
+null), `name`, `uid` (when the file has one) and `properties`. Errors:
+`INVALID_PATH` outside the project, `NOT_FOUND`.
+
+### `godot_resource_create`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `type` | string | required | An engine resource class that can be instantiated: `StandardMaterial3D`, `TileSet`, `Gradient`, `Curve`, `GradientTexture1D` ... |
+| `path` | string | required | Where to save, ending in `.tres` or `.res`, inside the project and outside the addon. Folders are made as needed. |
+| `properties` | object | `{}` | Property name to value, with the coercion of `godot_node_set_property`. |
+
+A resource-typed property takes a reference, `{"$type": "Resource",
+"path": "res://x.tres"}`, or a new inline resource, `{"$type":
+"Resource", "class": "Gradient", "properties": {...}}`, which the file
+stores as a sub-resource. Inline properties are set directly, so they
+take tagged values (`{"$type": "Color", ...}`), not the shorthand
+arrays. Every value is coerced before anything is made; a bad one saves
+nothing. The save is a global-history undo step whose undo deletes the
+file (decision 027). Refuses an existing path. Returns the resource as
+`godot_resource_read` shows it with `only_modified`, plus `created`.
+Errors: `GODOT_ERROR` for an unknown, non-resource or abstract class, an
+existing path, a bad property or a failed save; `INVALID_PATH`.
+
+### `godot_resource_set_property`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | A `.tres` or `.res` file inside the project. |
+| `properties` | object | required | Property name to new value, all or nothing. |
+
+Loads the file (the editor's cached instance when it has one, so open
+scenes see the change), sets the values, saves, and records an undo
+step that restores the previous values and saves again. Returns
+`path`, `class`, `set`, `previous`, `saved`. Errors: `INVALID_PATH` for
+scenes, scripts, imported assets or the addon; `NOT_FOUND`;
+`GODOT_ERROR` for a bad value.
+
+### `godot_resource_get_import_settings`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | An imported asset (texture, audio, model, font). |
+
+Read-only. Parses `<path>.import` and returns `path`, `importer`,
+`type`, `uid`, `imported_files` and `params` (the import options as
+the Import dock shows them, `compress/mode`, `mipmaps/generate` ...).
+Errors: `NOT_FOUND` when the file has no `.import` sidecar.
 
 ### `godot_script_read`
 

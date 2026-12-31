@@ -76,6 +76,12 @@ const calls = [
   ["godot_input_set_action", { name: "_claude_smoke", events: [{ type: "key", key: "NotAKey" }] }, true],
   ["godot_input_remove_action", { name: "ui_accept" }, true],
   ["godot_input_remove_action", { name: "_claude_missing" }, true],
+  ["godot_resource_read", { path: "res://nope.tres" }, true],
+  ["godot_resource_create", { type: "Node2D", path: "res://x.tres" }, true],
+  ["godot_resource_create", { type: "Gradient", path: "res://x.txt" }, true],
+  ["godot_resource_create", { type: "Gradient", path: "../x.tres" }, true],
+  ["godot_resource_set_property", { path: "res://scenes/main.tscn", properties: { x: 1 } }, true],
+  ["godot_resource_get_import_settings", { path: "res://scripts/main.gd" }, true],
   ["godot_game_call_method", { path: ".", method: "get_child_count" }, true],
 ];
 

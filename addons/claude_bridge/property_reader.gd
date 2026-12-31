@@ -8,6 +8,7 @@ const Codec := preload("res://addons/claude_bridge/codec.gd")
 
 ## Bookkeeping properties reported elsewhere in a node entry or never useful.
 const SKIPPED: PackedStringArray = [
+	"resource_path",  # a resource's file is its path, reported alongside
 	"name", "owner", "script", "scene_file_path", "unique_name_in_owner",
 	"editor_description", "multiplayer", "process_mode", "process_priority",
 	"process_physics_priority", "process_thread_group",
@@ -42,7 +43,7 @@ static var HINT_NAMES: Dictionary = {
 
 ## Name -> encoded value for every editor-visible property whose value
 ## differs from its default. This is what the scene file stores.
-static func modified(node: Node) -> Dictionary:
+static func modified(node: Object) -> Dictionary:
 	var out: Dictionary = {}
 	for entry: Dictionary in describe(node, true):
 		out[entry["name"]] = entry["value"]
@@ -52,7 +53,7 @@ static func modified(node: Node) -> Dictionary:
 ## One entry per editor-visible property, in inspector order. Each has
 ## name, type, category, source ("class" or "script"), value, modified,
 ## and when applicable default (only if modified), hint and hint_string.
-static func describe(node: Node, only_modified: bool = false) -> Array:
+static func describe(node: Object, only_modified: bool = false) -> Array:
 	var out: Array = []
 	var script: Script = node.get_script() as Script
 	var script_props: Dictionary = {}
@@ -111,7 +112,7 @@ static func _type_name(p: Dictionary) -> String:
 	return type_string(type)
 
 
-static func _default_value(node: Node, script: Script, script_props: Dictionary, pname: String) -> Variant:
+static func _default_value(node: Object, script: Script, script_props: Dictionary, pname: String) -> Variant:
 	if script != null and script_props.has(pname):
 		return script.get_property_default_value(pname)
 	return ClassDB.class_get_property_default_value(node.get_class(), pname)

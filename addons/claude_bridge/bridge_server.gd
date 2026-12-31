@@ -12,6 +12,7 @@ const NodeHandler := preload("res://addons/claude_bridge/handlers/node_handler.g
 const ScriptHandler := preload("res://addons/claude_bridge/handlers/script_handler.gd")
 const EditorHandler := preload("res://addons/claude_bridge/handlers/editor_handler.gd")
 const SettingsHandler := preload("res://addons/claude_bridge/handlers/settings_handler.gd")
+const ResourceHandler := preload("res://addons/claude_bridge/handlers/resource_handler.gd")
 const RuntimeRelay := preload("res://addons/claude_bridge/handlers/runtime_relay.gd")
 
 const BIND_ADDRESS: String = "127.0.0.1"
@@ -64,7 +65,7 @@ func _register_handlers() -> void:
 	_handlers.append(system)
 	var scripts: RefCounted = ScriptHandler.new()
 	for handler: RefCounted in [
-		ProjectHandler.new(), SceneHandler.new(), NodeHandler.new(scripts), scripts, EditorHandler.new(), SettingsHandler.new(),
+		ProjectHandler.new(), SceneHandler.new(), NodeHandler.new(scripts), scripts, EditorHandler.new(), SettingsHandler.new(), ResourceHandler.new(),
 	]:
 		handler.register(_dispatcher)
 		_handlers.append(handler)

@@ -481,3 +481,29 @@ dialog in step and costs a file write per call. The save rewrites
 formatting on the first write, as it would through the editor. The
 sandbox fixture round-trips byte-identical. A running game sees none of
 it until relaunched.
+
+## 027. 2026-12-31. Resource files are made and changed through the editor's cache, as undo steps
+
+**Context.** A `.tres` could be written as text, as scripts are, or
+built as a `Resource` and saved with `ResourceSaver`. Text would need
+Claude to know the file format; objects give property validation for
+free. Resource tools also had to fit the undo rule.
+
+**Decision.** `godot_resource_create` instantiates the class, sets
+coerced properties and calls `ResourceSaver.save`; its undo step
+deletes the file and detaches the cached instance from the path, as
+script-write undo does, so nothing writes it back.
+`godot_resource_set_property` loads through `ResourceLoader`, which
+returns the editor's cached instance when one exists, so a material on
+an open scene changes on screen; its undo sets the previous values and
+saves again. The codec decodes `{"$type": "Resource", "class": ...,
+"properties": ...}` into a new instance, so sub-resources (a gradient
+in a gradient texture) are made in the same call and saved inline.
+`PropertyReader` and `PropertyWriter` now take any `Object`, which
+is what they always used.
+
+**Consequences.** Only engine classes can be created; a script-backed
+resource would need the script set after creation, which is a later
+tool. Inline sub-resource properties are set with `Object.set`, not the
+writer, so they take tagged values only. Import settings are read, not
+written: changing them means a reimport, which the editor owns.

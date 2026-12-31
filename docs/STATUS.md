@@ -57,6 +57,11 @@ can be read by name or prefix and set as an undo step that saves
 listed, extended and trimmed with key, mouse and joypad bindings
 (decision 026). An action added this way is seen by the next launched
 game, which the integration suite checks with `godot_game_send_input`.
+Resources can be read, created with properties and inline
+sub-resources, changed and inspected for import settings, each write an
+undo step that saves or deletes the file (decision 027). The suite makes
+a material, a tileset and a gradient texture, changes the material and
+undoes all four steps.
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -130,7 +135,10 @@ integration suite and confirm from a fresh session.
   `godot_game_set_property`, `godot_game_call_method`,
   `godot_project_get_setting`, `godot_project_list_settings`,
   `godot_project_set_setting`, `godot_input_list_actions`,
-  `godot_input_set_action`, `godot_input_remove_action` (2026-12-31)
+  `godot_input_set_action`, `godot_input_remove_action`,
+  `godot_resource_read`, `godot_resource_create`,
+  `godot_resource_set_property`, `godot_resource_get_import_settings`
+  (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
@@ -141,14 +149,15 @@ undo and redo, every node tool, scene create, instantiate and close,
 select_nodes, the four run tools, the live game tree and node tools, and
 screenshots through the runtime autoload, a waiting output read with log
 notifications, and game input, pause, step, property writes and method
-calls, project settings and the input map. Phases 1 to 4 are complete;
-Phase 5 needs resource tools and class info, then its exit test.
+calls, project settings, the input map and resource files. Phases 1 to
+4 are complete; Phase 5 needs class info from `ClassDB`, then its exit
+test.
 
 ## Next up
 
-1. Phase 5's `godot_resource_*` tools (create, read, set properties, save
-   a `.tres`), then `godot_script_get_class_info` from `ClassDB`, then its
-   exit test: create a material, a tileset and an input action
+1. `godot_script_get_class_info` from `ClassDB` (properties, methods,
+   signals, inheritance of an engine class), then Phase 5's exit test:
+   create a material, a tileset and an input action in one scenario
 2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
 3. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing

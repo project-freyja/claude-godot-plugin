@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 ## or a clear error, without touching the node.
 
 const PropertyWriter := preload("res://addons/claude_bridge/property_writer.gd")
+const PropertyReader := preload("res://addons/claude_bridge/property_reader.gd")
 
 
 func _coerce(node: Object, name: String, raw: Variant) -> Dictionary:
@@ -94,3 +95,17 @@ func test_object_properties_accept_null_and_resources() -> void:
 	r = _coerce(sprite, "texture", 5)
 	ok(not r["ok"], "number is not a resource")
 	sprite.free()
+
+
+func test_reader_and_writer_work_on_resources() -> void:
+	var mat := StandardMaterial3D.new()
+	var r: Dictionary = PropertyWriter.coerce(mat, "albedo_color", "ff0000")
+	ok(r["ok"], "color shorthand on a resource")
+	mat.albedo_color = r["value"]
+	var described: Array = PropertyReader.describe(mat, true)
+	var names: Array = described.map(func(e: Dictionary) -> String: return e["name"])
+	ok(names.has("albedo_color"), "albedo_color is modified: %s" % [names])
+	ok(not names.has("roughness"), "roughness is at its default")
+	var nested: Dictionary = PropertyWriter.coerce(GradientTexture1D.new(), "gradient",
+		{"$type": "Resource", "class": "Gradient"})
+	ok(nested["ok"] and nested["value"] is Gradient, "inline resource accepted for a resource slot")

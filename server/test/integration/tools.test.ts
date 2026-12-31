@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -52,6 +53,10 @@ const EXPECTED_TOOLS = [
   "godot_input_list_actions",
   "godot_input_set_action",
   "godot_input_remove_action",
+  "godot_resource_read",
+  "godot_resource_create",
+  "godot_resource_set_property",
+  "godot_resource_get_import_settings",
 ];
 
 let editor: EditorHandle | null = null;
@@ -1342,6 +1347,98 @@ describe("input map", () => {
     ]);
     assert.equal(expectOk(await callTool(client, "godot_input_list_actions", {}), "after undo")["count"], 0);
     assert.equal(await readFile(projectFile, "utf8"), original, "project.godot is byte-identical after undo");
+  });
+});
+
+describe("resource tools", () => {
+  const dirAbs = path.join(sandboxPath, "resources");
+  const files = ["_claude_mat.tres", "_claude_tiles.tres", "_claude_ramp.tres"];
+
+  after(async () => {
+    for (const f of files) await rm(path.join(dirAbs, f), { force: true });
+    await rm(dirAbs, { recursive: true, force: true });
+  });
+
+  function prop(body: Json, name: string): Json | undefined {
+    return asArray(body["properties"], "p").map((p) => asRecord(p, "p")).find((p) => p["name"] === name);
+  }
+
+  test("a material, a tileset and a texture with an inline gradient are created, changed, read and undone", async (t) => {
+    if (!needsEditor(t)) return;
+    const mat = expectOk(await callTool(client, "godot_resource_create", {
+      type: "StandardMaterial3D",
+      path: "resources/_claude_mat.tres",
+      properties: { albedo_color: "ff0000", roughness: 0.3, metallic: 1 },
+    }), "material");
+    assert.deepEqual([mat["class"], mat["path"], mat["created"]], ["StandardMaterial3D", "res://resources/_claude_mat.tres", true]);
+    assert.equal(asRecord(prop(mat, "albedo_color")?.["value"], "albedo")["html"], "ff0000ff");
+    assert.equal(prop(mat, "metallic")?.["value"], 1);
+    const matText = await readFile(path.join(dirAbs, "_claude_mat.tres"), "utf8");
+    assert.match(matText, /^\[gd_resource type="StandardMaterial3D"/);
+    assert.match(matText, /albedo_color = Color\(1, 0, 0, 1\)/);
+    assert.match(matText, /roughness = 0\.3/);
+
+    const tiles = expectOk(await callTool(client, "godot_resource_create", { type: "TileSet", path: "resources/_claude_tiles.tres", properties: { tile_size: [32, 32] } }), "tileset");
+    assert.deepEqual(prop(tiles, "tile_size")?.["value"], { $type: "Vector2i", x: 32, y: 32 });
+
+    const ramp = expectOk(await callTool(client, "godot_resource_create", {
+      type: "GradientTexture1D",
+      path: "resources/_claude_ramp.tres",
+      properties: {
+        width: 64,
+        gradient: { $type: "Resource", class: "Gradient", properties: { offsets: [0, 1], colors: [{ $type: "Color", r: 1, g: 0, b: 0 }, { $type: "Color", r: 0, g: 0, b: 1 }] } },
+      },
+    }), "texture with inline gradient");
+    assert.equal(asRecord(prop(ramp, "gradient")?.["value"], "gradient")["class"], "Gradient");
+    const rampText = await readFile(path.join(dirAbs, "_claude_ramp.tres"), "utf8");
+    assert.match(rampText, /\[sub_resource type="Gradient"/);
+    assert.match(rampText, /width = 64/);
+
+    // Read back: only the values that differ from the class defaults, with a uid.
+    const read = expectOk(await callTool(client, "godot_resource_read", { path: "resources/_claude_mat.tres", only_modified: true }), "read");
+    assert.deepEqual(asArray(read["properties"], "p").map((p) => asRecord(p, "p")["name"]).sort(), ["albedo_color", "metallic", "roughness"]);
+    assert.match(String(read["uid"]), /^uid:\/\//);
+    const full = expectOk(await callTool(client, "godot_resource_read", { path: "res://resources/_claude_mat.tres" }), "read all");
+    assert.ok(asArray(full["properties"], "p").length > 20, "the whole property list");
+    const icon = expectOk(await callTool(client, "godot_resource_read", { path: "icon.svg", only_modified: true }), "an imported asset loads too");
+    assert.equal(icon["class"], "CompressedTexture2D");
+
+    const set = expectOk(await callTool(client, "godot_resource_set_property", { path: "resources/_claude_mat.tres", properties: { roughness: 0.8, albedo_color: [0, 1, 0] } }), "set");
+    assert.ok(Math.abs(Number(asRecord(set["previous"], "previous")["roughness"]) - 0.3) < 1e-6, "previous roughness, a float32");
+    assert.match(await readFile(path.join(dirAbs, "_claude_mat.tres"), "utf8"), /roughness = 0\.8/);
+    const bad = expectError(await callTool(client, "godot_resource_set_property", { path: "resources/_claude_mat.tres", properties: { roughness: 0.1, albedo_color: "nope" } }), "GODOT_ERROR", "bad value");
+    assert.match(String(bad["message"]), /albedo_color/);
+    assert.match(await readFile(path.join(dirAbs, "_claude_mat.tres"), "utf8"), /roughness = 0\.8/, "all or nothing");
+
+    const imported = expectOk(await callTool(client, "godot_resource_get_import_settings", { path: "icon.svg" }), "import settings");
+    assert.deepEqual([imported["importer"], imported["type"]], ["texture", "CompressedTexture2D"]);
+    assert.equal(asRecord(imported["params"], "params")["compress/mode"], 0);
+    expectError(await callTool(client, "godot_resource_get_import_settings", { path: "scripts/main.gd" }), "NOT_FOUND", "not imported");
+
+    expectError(await callTool(client, "godot_resource_create", { type: "Gradient", path: "resources/_claude_mat.tres" }), "GODOT_ERROR", "exists");
+    expectError(await callTool(client, "godot_resource_create", { type: "Node2D", path: "resources/_claude_x.tres" }), "GODOT_ERROR", "not a resource");
+    expectError(await callTool(client, "godot_resource_create", { type: "Gradient", path: "resources/_claude_x.txt" }), "INVALID_PATH", "bad extension");
+    expectError(await callTool(client, "godot_resource_create", { type: "Gradient", path: "addons/claude_bridge/_claude_x.tres" }), "INVALID_PATH", "inside the addon");
+    expectError(await callTool(client, "godot_resource_create", { type: "Gradient", path: "resources/_claude_x.tres", properties: { nope: 1 } }), "GODOT_ERROR", "unknown property");
+    assert.equal(existsSync(path.join(dirAbs, "_claude_x.tres")), false, "nothing saved on a bad property");
+    expectError(await callTool(client, "godot_resource_read", { path: "resources/_claude_missing.tres" }), "NOT_FOUND", "missing");
+
+    // Undo the set and the three creates: files gone, the editor's file list agrees.
+    const undo = expectOk(await callTool(client, "godot_editor_undo", { steps: 4 }), "undo");
+    assert.deepEqual(asArray(undo["actions"], "a").map((a) => asRecord(a, "a")["action"]), [
+      "Claude: set 2 properties on _claude_mat.tres",
+      "Claude: create _claude_ramp.tres",
+      "Claude: create _claude_tiles.tres",
+      "Claude: create _claude_mat.tres",
+    ]);
+    for (const f of files) assert.equal(existsSync(path.join(dirAbs, f)), false, `${f} removed by undo`);
+    const listed = expectOk(await callTool(client, "godot_project_list_files", { path: "res://resources", glob: "*.tres" }), "list");
+    assert.deepEqual(listed["files"], []);
+    const redo = expectOk(await callTool(client, "godot_editor_redo", { steps: 1 }), "redo");
+    assert.equal(asArray(redo["actions"], "a").length, 1);
+    assert.match(await readFile(path.join(dirAbs, "_claude_mat.tres"), "utf8"), /roughness = 0\.3/, "redo recreates the material as first saved");
+    expectOk(await callTool(client, "godot_editor_undo", { steps: 1 }), "undo again");
+    assert.equal(existsSync(path.join(dirAbs, "_claude_mat.tres")), false);
   });
 });
 

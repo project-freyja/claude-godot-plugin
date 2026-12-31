@@ -131,9 +131,21 @@ static func decode(value: Variant, depth: int = 0) -> Variant:
 			return Quaternion(_f(dict, "x"), _f(dict, "y"), _f(dict, "z"), _f(dict, "w", 1.0))
 		"Resource":
 			var path: String = str(dict.get("path", ""))
-			if path.is_empty() or not ResourceLoader.exists(path):
+			if not path.is_empty():
+				return load(path) if ResourceLoader.exists(path) else null
+			# No path: a new resource of the class, with properties set in
+			# place (tagged values; the shorthand arrays of property tools
+			# are not understood here).
+			var cls: String = str(dict.get("class", ""))
+			if cls.is_empty() or not ClassDB.class_exists(cls) or not ClassDB.is_parent_class(cls, "Resource") \
+					or not ClassDB.can_instantiate(cls):
 				return null
-			return load(path)
+			var res: Resource = ClassDB.instantiate(cls)
+			var props: Variant = dict.get("properties", {})
+			if props is Dictionary:
+				for key: Variant in props:
+					res.set(str(key), decode(props[key], depth + 1))
+			return res
 	return value
 
 

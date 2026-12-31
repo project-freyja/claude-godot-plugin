@@ -12,6 +12,7 @@ const REFUSED: Dictionary = {
 	"script": "Use godot_node_attach_script to change a node's script.",
 	"owner": "The scene root owns every node the scene file stores; owner is not a setting.",
 	"scene_file_path": "Instance scenes with godot_scene_instantiate instead.",
+	"resource_path": "A resource's path is where it was saved; create it at another path instead.",
 }
 
 const STRUCTURAL_USAGE: int = PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP
