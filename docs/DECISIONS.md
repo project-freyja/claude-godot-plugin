@@ -435,3 +435,23 @@ Frame-based timing means wall-clock duration varies with the frame rate
 (a headless game runs unthrottled). Mouse events carry a position but
 do not move the OS cursor, so hover effects that depend on the real
 pointer are not exercised.
+
+## 025. 2026-12-31. Live game writes are not undo steps, and a method call can run anything
+
+**Context.** Editor mutations all go through `EditorUndoRedoManager`
+(CLAUDE.md). `godot_game_set_property` and `godot_game_call_method`
+change a running game instead.
+
+**Decision.** Live writes bypass undo: the game state is transient, the
+scene file is untouched, and the editor's undo history belongs to the
+editor. `set_property` reuses the editor's `PropertyWriter` coercion and
+is all or nothing, and it returns the previous values so a caller can
+restore them. `call_method` can call any method of the class or script,
+including ones that free nodes or quit; the transcript shows every call
+and the game is the user's sandbox, so no allowlist.
+
+**Consequences.** A poke is undone by poking back or relaunching. A
+wrong argument list is reported by Godot on stderr, not by the tool.
+The Phase 4 exit test reads its verdict from screenshot pixels with a
+small PNG decoder in the test helpers, so the test needs no image
+dependency.

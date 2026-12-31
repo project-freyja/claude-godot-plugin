@@ -135,7 +135,9 @@ to stderr and makes the integration helper show the server's stderr.
 is made, which finds the call a hung run is stuck on. The Phase 3 exit
 test opens a game window for a few seconds, since screenshots need
 rendering; `GODOT_MCP_NO_WINDOW=1` skips it, as a Linux machine without
-`DISPLAY` does on its own.
+`DISPLAY` does on its own. `test/helpers/png.ts` decodes a screenshot's
+PNG (8-bit, non-interlaced) so a test can read pixels without an image
+dependency.
 
 Give every `assert.ok` a message. Without one, Node re-reads the test
 source to print the failed expression, and under `tsx` that lookup never

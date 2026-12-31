@@ -130,8 +130,8 @@ All tools return `{ ok: true, ...result }` or
 | --- | --- | --- |
 | `godot_game_get_tree` | done | Live node tree of the running game, every node included; `/root` reaches autoloads. Params: `root`, `depth`, `include_properties`. See details below. |
 | `godot_game_get_node` | done | Live properties of one node in the running game. Params: `path`, `only_modified`. See details below. |
-| `godot_game_set_property` | planned | Poke a live value for debugging. |
-| `godot_game_call_method` | planned | Call a method on a live node with args. |
+| `godot_game_set_property` | done | Set properties on a live node, all or nothing, no undo. Params: `path`, `properties`. See details below. |
+| `godot_game_call_method` | done | Call a method on a live node with decoded args; returns the encoded result. Params: `path`, `method`, `args`. See details below. |
 | `godot_game_capture_screenshot` | done | The root viewport as a downscaled PNG, returned as an MCP image block. Params: `max_width`. See details below. |
 | `godot_game_send_input` | done | Action, key, mouse and wait events in order, as taps or held halves. Params: `events`. See details below. |
 | `godot_game_pause` / `godot_game_step` | done | Pause or resume the tree; run the paused game N frames. Params: `paused`; `frames`. See details below. |
@@ -493,6 +493,35 @@ pauses again, so it always ends paused; a running game is paused first.
 Returns `frames`, `was_paused`, `paused: true`, `frame_start`,
 `frame_end`. Hold an input with `pressed: true` before a step to move
 through it deterministically.
+
+### `godot_game_set_property`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | NodePath relative to the current scene, or absolute. |
+| `properties` | object | required | Property name to new value; same coercion as `godot_node_set_property`. |
+
+Every value is coerced first and nothing is set when one is bad. Not an
+undo step: the game is running and the scene file is untouched
+(decision 025). `script` is refused as in the editor. Returns `path`,
+`set` (the values the node now holds, encoded), `previous` and `frame`.
+Errors: `NOT_FOUND` for the node, `GODOT_ERROR` naming the first bad
+property.
+
+### `godot_game_call_method`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | NodePath relative to the current scene, or absolute. |
+| `method` | string | required | Any method of the class or script, setters included. |
+| `args` | array | `[]` | Arguments in order; tagged Variants decode. |
+
+Calls the method with `callv` and awaits a coroutine result. Returns
+`path`, `method`, `result` (encoded), `result_type` (`int`, `Nil`,
+`Vector2` ...), `frame_start`, `frame_end`. Errors: `NOT_FOUND` for the
+node, `GODOT_ERROR` when the node has no such method. A wrong argument
+count or type is a Godot script error printed to the game's stderr, which
+`godot_run_get_output` shows; the call itself answers `Nil`.
 
 ### `godot_scene_list_open`
 

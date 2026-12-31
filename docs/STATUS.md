@@ -2,7 +2,7 @@
 
 Read this first. Update it at the end of every session.
 
-**Last updated:** 2026-12-31 (session 7)
+**Last updated:** 2026-12-31 (session 8)
 
 ## Where we are
 
@@ -41,12 +41,15 @@ node, and a 320x180 PNG of the window comes back (2026-12-31).
 and the server sends runtime errors and the exit as MCP log
 notifications (decision 023). Phase 3 is complete.
 
-Phase 4, Play it, is under way: `godot_game_send_input` feeds action,
+Phase 4, Play it, is complete: `godot_game_send_input` feeds action,
 key, mouse and wait events through `Input.parse_input_event` with holds
-in frames, and `godot_game_pause` and `godot_game_step` freeze and
-advance the game (decision 024). The integration suite moves the sandbox
-player right and left, shows a paused game ignoring input, and steps it
-20 frames with an action held.
+in frames, `godot_game_pause` and `godot_game_step` freeze and advance
+the game (decision 024), and `godot_game_set_property` and
+`godot_game_call_method` poke a live node (decision 025). The exit test
+builds an arena with a blue player and a red goal, holds right through a
+90-frame step, and judges from screenshot pixels alone that the player
+left its start and the goal turned green, then cross-checks the game's
+print and label (met 2026-12-31).
 
 Script diagnostics (`godot_script_get_errors`, and the feedback from
 `godot_script_write`) come from the editor's GDScript language server
@@ -116,8 +119,8 @@ integration suite and confirm from a fresh session.
   `godot_editor_select_nodes`, `godot_run_start`, `godot_run_stop`,
   `godot_run_status`, `godot_run_get_output`, `godot_game_get_tree`,
   `godot_game_get_node`, `godot_game_capture_screenshot`,
-  `godot_game_send_input`, `godot_game_pause`, `godot_game_step`
-  (2026-12-31)
+  `godot_game_send_input`, `godot_game_pause`, `godot_game_step`,
+  `godot_game_set_property`, `godot_game_call_method` (2026-12-31)
 - Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
   (2026-12-31)
 
@@ -127,15 +130,16 @@ Phase 2 mutations. Done: `godot_script_write`, scene open and save, editor
 undo and redo, every node tool, scene create, instantiate and close,
 select_nodes, the four run tools, the live game tree and node tools, and
 screenshots through the runtime autoload, a waiting output read with log
-notifications, and game input, pause and step. Phases 1 to 3 are
-complete; Phase 4 needs live property writes and method calls, then its
-exit test.
+notifications, and game input, pause, step, property writes and method
+calls. Phases 1 to 4 are complete; Phase 5, resources and project
+settings, is next.
 
 ## Next up
 
-1. `godot_game_set_property` and `godot_game_call_method`, then Phase 4's
-   exit test: move the player, reach a trigger, report what happened from
-   screenshots alone
+1. Phase 5, Resources and project settings: `godot_resource_*` tools,
+   `godot_project_get_setting` / `set_setting`, input map tools,
+   `godot_script_get_class_info` from `ClassDB`; done when Claude can
+   create a material, a tileset and an input action
 2. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
 3. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing

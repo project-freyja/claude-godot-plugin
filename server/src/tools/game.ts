@@ -163,4 +163,39 @@ export function registerGameTools(server: McpServer, bridge: BridgeClient): void
     },
     (params) => forward(bridge, "game.step", params),
   );
+
+  server.registerTool(
+    "godot_game_set_property",
+    {
+      title: "Set properties on a live node",
+      description:
+        "Sets one or more properties on a node in the running game, with the same value " +
+        "coercion as godot_node_set_property (tagged Variants, [x, y] vectors, color strings), " +
+        "all or nothing. A debugging poke: the game changes now, the scene file does not, and " +
+        "there is no undo. Returns path, set (the values now held), previous and frame.",
+      inputSchema: {
+        path: z.string().describe("NodePath relative to the current scene, or absolute."),
+        properties: z.record(z.string(), z.unknown()).describe("Property name to new value."),
+      },
+    },
+    (params) => forward(bridge, "game.set_property", params),
+  );
+
+  server.registerTool(
+    "godot_game_call_method",
+    {
+      title: "Call a method on a live node",
+      description:
+        "Calls a method of a node in the running game with the given arguments (tagged Variants " +
+        "decode) and returns the encoded result and its type; a coroutine is awaited. Any method " +
+        "of the class or script, so this can also drive game logic (start_wave, take_damage) or " +
+        "free nodes. Returns path, method, result, result_type, frame_start, frame_end.",
+      inputSchema: {
+        path: z.string().describe("NodePath relative to the current scene, or absolute."),
+        method: z.string().describe("Method name."),
+        args: z.array(z.unknown()).optional().describe("Arguments in order. Default none."),
+      },
+    },
+    (params) => forward(bridge, "game.call_method", params),
+  );
 }

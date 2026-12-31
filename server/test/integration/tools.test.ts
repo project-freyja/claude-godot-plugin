@@ -5,6 +5,7 @@ import { after, before, describe, test } from "node:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ensureEditor, sandboxPath, type EditorHandle } from "../helpers/editor.js";
 import { asArray, asRecord, callTool, startServer, type Json } from "../helpers/mcp.js";
+import { decodePng } from "../helpers/png.js";
 
 const EXPECTED_TOOLS = [
   "godot_ping",
@@ -43,6 +44,8 @@ const EXPECTED_TOOLS = [
   "godot_game_send_input",
   "godot_game_pause",
   "godot_game_step",
+  "godot_game_set_property",
+  "godot_game_call_method",
 ];
 
 let editor: EditorHandle | null = null;
@@ -1072,6 +1075,142 @@ describe("game input, pause and step", () => {
     const zodRejected = await client.callTool({ name: "godot_game_send_input", arguments: { events: [] } });
     assert.equal(zodRejected.isError, true, "an empty event list is rejected by the schema");
     expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+  });
+});
+
+describe("game set_property and call_method", () => {
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+    }
+  });
+
+  test("properties change live and methods run with decoded args and encoded results", async (t) => {
+    if (!needsEditor(t)) return;
+    expectOk(await callTool(client, "godot_run_start", { headless: true }), "start");
+
+    const set = expectOk(await callTool(client, "godot_game_set_property", { path: "Label", properties: { text: "poked", position: [5, 6] } }), "set");
+    assert.deepEqual(set["set"], { text: "poked", position: { $type: "Vector2", x: 5, y: 6 } });
+    assert.equal(asRecord(set["previous"], "previous")["text"], "Sandbox. Arrow keys move the square.");
+    const label = expectOk(await callTool(client, "godot_game_get_node", { path: "Label", only_modified: true }), "label");
+    const text = asArray(label["properties"], "p").map((p) => asRecord(p, "p")).find((p) => p["name"] === "text");
+    assert.equal(text?.["value"], "poked");
+
+    const bad = expectError(await callTool(client, "godot_game_set_property", { path: "Label", properties: { text: "again", position: "nowhere" } }), "GODOT_ERROR", "bad value");
+    assert.match(String(bad["message"]), /position/);
+    const after = expectOk(await callTool(client, "godot_game_get_node", { path: "Label", only_modified: true }), "unchanged");
+    assert.equal(asArray(after["properties"], "p").map((p) => asRecord(p, "p")).find((p) => p["name"] === "text")?.["value"], "poked", "all or nothing");
+    expectError(await callTool(client, "godot_game_set_property", { path: "Label", properties: { script: null } }), "GODOT_ERROR", "script refused");
+    expectError(await callTool(client, "godot_game_set_property", { path: "Nope", properties: { text: "x" } }), "NOT_FOUND", "missing node");
+
+    const count = expectOk(await callTool(client, "godot_game_call_method", { path: ".", method: "get_child_count" }), "call");
+    assert.deepEqual([count["result"], count["result_type"]], [3, "int"]);
+    const setText = expectOk(await callTool(client, "godot_game_call_method", { path: "Label", method: "set_text", args: ["called"] }), "setter");
+    assert.equal(setText["result_type"], "Nil");
+    const rect = expectOk(await callTool(client, "godot_game_call_method", { path: "Player", method: "get_global_rect" }), "rect");
+    assert.equal(asRecord(rect["result"], "result")["$type"], "Rect2");
+    const viaMethod = expectOk(await callTool(client, "godot_game_call_method", { path: "Player", method: "set_position", args: [{ $type: "Vector2", x: 1, y: 2 }] }), "tagged arg");
+    assert.equal(viaMethod["result_type"], "Nil");
+    const pos = expectOk(await callTool(client, "godot_game_call_method", { path: "Player", method: "get_position" }), "get");
+    assert.deepEqual(pos["result"], { $type: "Vector2", x: 1, y: 2 });
+    const missing = expectError(await callTool(client, "godot_game_call_method", { path: "Label", method: "fly" }), "GODOT_ERROR", "no method");
+    assert.match(String(missing["message"]), /fly/);
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+  });
+});
+
+describe("phase 4 exit test: move the player to the goal and judge it from screenshots", () => {
+  // The Phase 4 "done when" from docs/PROJECT_PLAN.md: Claude can move the player, reach a
+  // trigger, and report what happened from screenshots alone. The judging here reads pixels
+  // of the screenshots; the live tree is consulted only as a cross-check afterwards.
+  const sceneRes = "res://scenes/_claude_phase4.tscn";
+  const sceneAbs = path.join(sandboxPath, "scenes", "_claude_phase4.tscn");
+  const scriptAbs = path.join(sandboxPath, "scripts", "_claude_phase4.gd");
+  const hasDisplay =
+    process.env["GODOT_MCP_NO_WINDOW"] !== "1" &&
+    (process.platform === "darwin" || process.platform === "win32" || process.env["DISPLAY"] !== undefined);
+
+  after(async () => {
+    if (client) {
+      const status = await callTool(client, "godot_run_status");
+      if (status.body["running"] === true) await callTool(client, "godot_run_stop", {});
+      const open = await callTool(client, "godot_scene_list_open");
+      if (asArray(open.body["scenes"] ?? [], "scenes").includes(sceneRes)) {
+        await callTool(client, "godot_scene_close", { path: sceneRes, discard_changes: true });
+      }
+      await callTool(client, "godot_scene_open", { path: "res://scenes/main.tscn" });
+    }
+    for (const f of [sceneAbs, scriptAbs, scriptAbs + ".uid"]) await rm(f, { force: true });
+  });
+
+  async function screenshot(): Promise<ReturnType<typeof decodePng>> {
+    const shot = await callTool(client, "godot_game_capture_screenshot", { max_width: 480 });
+    expectOk(shot, "screenshot");
+    return decodePng(Buffer.from(shot.images[0]?.data ?? "", "base64"));
+  }
+
+  test("a blue square crosses to a red goal that turns green", async (t) => {
+    if (!needsEditor(t)) return;
+    if (!hasDisplay) {
+      t.skip("a windowed game needs a display (GODOT_MCP_NO_WINDOW=1 or no DISPLAY)");
+      return;
+    }
+    expectOk(await callTool(client, "godot_scene_create", { path: "scenes/_claude_phase4.tscn", root_type: "Node2D", root_name: "Arena" }), "create");
+    expectOk(await callTool(client, "godot_node_create", { type: "ColorRect", name: "Goal", properties: { color: "e74c3c", position: [760, 220], size: [120, 120] } }), "goal");
+    expectOk(await callTool(client, "godot_node_create", { type: "ColorRect", name: "Player", properties: { color: "3498db", position: [80, 240], size: [80, 80] } }), "player");
+    expectOk(await callTool(client, "godot_node_create", { type: "Label", name: "Status", properties: { text: "Find the goal", position: [16, 12] } }), "status");
+    const script =
+      "extends Node2D\n\n" +
+      "const SPEED: float = 600.0\n\n" +
+      "var reached: bool = false\n\n" +
+      "@onready var _player: ColorRect = $Player\n" +
+      "@onready var _goal: ColorRect = $Goal\n" +
+      "@onready var _status: Label = $Status\n\n\n" +
+      "func _process(delta: float) -> void:\n" +
+      '\tvar dir: Vector2 = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")\n' +
+      "\t_player.position += dir * SPEED * delta\n" +
+      "\tif not reached and _player.get_global_rect().intersects(_goal.get_global_rect()):\n" +
+      "\t\treached = true\n" +
+      '\t\t_goal.color = Color("2ecc71")\n' +
+      '\t\t_status.text = "GOAL"\n' +
+      '\t\tprint("arena: goal reached")\n';
+    const attached = expectOk(await callTool(client, "godot_node_attach_script", { path: ".", script: "scripts/_claude_phase4.gd", text: script }), "attach");
+    assert.equal(asRecord(attached["diagnostics"], "d")["error_count"], 0);
+    expectOk(await callTool(client, "godot_scene_save", {}), "save");
+
+    const started = expectOk(await callTool(client, "godot_run_start", { scene: "scenes/_claude_phase4.tscn" }), "launch");
+    assert.equal(started["runtime_connected"], true);
+    expectOk(await callTool(client, "godot_game_pause", {}), "pause for a stable first frame");
+
+    // Screenshot 1: at half scale the player sits around (60, 140), the goal around (410, 140).
+    const before = await screenshot();
+    assert.deepEqual([before.width, before.height], [480, 270]);
+    const playerStart = before.pixel(60, 140);
+    const goalStart = before.pixel(410, 140);
+    assert.ok(playerStart[2] > 150 && playerStart[0] < 100, `player is blue: ${String(playerStart)}`);
+    assert.ok(goalStart[0] > 150 && goalStart[1] < 120, `goal is red: ${String(goalStart)}`);
+
+    // Hold right and run 90 frames: at 600 px/s and 60 fps that is about 900 px, past the goal's edge at 680.
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right", pressed: true }] }), "hold right");
+    const stepped = expectOk(await callTool(client, "godot_game_step", { frames: 90 }), "step");
+    assert.equal(stepped["paused"], true);
+    expectOk(await callTool(client, "godot_game_send_input", { events: [{ type: "action", action: "ui_right", pressed: false }] }), "release");
+
+    // Screenshot 2: the start spot is background again and the goal has turned green.
+    const after = await screenshot();
+    const playerSpot = after.pixel(60, 140);
+    const goalAfter = after.pixel(410, 140);
+    assert.ok(playerSpot[2] < 120, `the player left its start spot: ${String(playerSpot)}`);
+    assert.ok(goalAfter[1] > 150 && goalAfter[0] < 120, `goal is green: ${String(goalAfter)}`);
+
+    // Cross-check against the game, after the verdict from pixels.
+    const out = expectOk(await callTool(client, "godot_run_get_output", { count: 50 }), "output");
+    assert.ok(asArray(out["lines"], "l").some((l) => asRecord(l, "l")["text"] === "arena: goal reached"), "the script printed the trigger");
+    const status = expectOk(await callTool(client, "godot_game_get_node", { path: "Status", only_modified: true }), "status");
+    assert.equal(asArray(status["properties"], "p").map((p) => asRecord(p, "p")).find((p) => p["name"] === "text")?.["value"], "GOAL");
+    expectOk(await callTool(client, "godot_run_stop", {}), "stop");
+    expectOk(await callTool(client, "godot_scene_close", {}), "close");
   });
 });
 

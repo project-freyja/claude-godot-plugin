@@ -4,8 +4,10 @@ extends RefCounted
 ## node, including those inside instanced scenes, and "/root/..." paths reach
 ## autoloads and the tree root.
 
+const Codec := preload("res://addons/claude_bridge/codec.gd")
 const Dispatcher := preload("res://addons/claude_bridge/rpc_dispatcher.gd")
 const PropertyReader := preload("res://addons/claude_bridge/property_reader.gd")
+const PropertyWriter := preload("res://addons/claude_bridge/property_writer.gd")
 
 const DEFAULT_DEPTH: int = 10
 const MAX_DEPTH: int = 64
@@ -35,6 +37,8 @@ func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("game.send_input", _send_input)
 	dispatcher.register("game.pause", _pause)
 	dispatcher.register("game.step", _step)
+	dispatcher.register("game.set_property", _set_property)
+	dispatcher.register("game.call_method", _call_method)
 
 
 static func tree() -> SceneTree:
@@ -368,6 +372,81 @@ func _step(params: Dictionary, _conn: RefCounted) -> Dictionary:
 		"frames": frames,
 		"was_paused": was,
 		"paused": true,
+		"frame_start": frame_start,
+		"frame_end": Engine.get_process_frames(),
+	}
+
+
+## Sets properties on a live node, all or nothing, with the same coercion
+## as the editor's godot_node_set_property. Not an undo step: the game is
+## running, and the scene file is untouched.
+func _set_property(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var path: String = str(params.get("path", ""))
+	var node: Node = find(path)
+	if node == null:
+		return Dispatcher.make_error(
+			Dispatcher.NOT_FOUND, "No node at '%s' in the running game" % path,
+			"Call godot_game_get_tree to list nodes.")
+	var raw: Variant = params.get("properties", {})
+	if not (raw is Dictionary) or (raw as Dictionary).is_empty():
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "properties must be a non-empty object")
+	var result: Dictionary = apply_properties(node, raw)
+	if result.has("__error"):
+		return result
+	result["path"] = _path_of(node, scene_root())
+	result["frame"] = Engine.get_process_frames()
+	return result
+
+
+## Coerces every value first, then sets them; returns {set, previous} or an
+## error naming the first bad one. Static so it can be tested without a tree.
+static func apply_properties(node: Node, raw: Dictionary) -> Dictionary:
+	var coerced: Dictionary = {}
+	for key: Variant in raw:
+		var pname: String = str(key)
+		var r: Dictionary = PropertyWriter.coerce(node, pname, raw[key])
+		if not r["ok"]:
+			return Dispatcher.make_error(Dispatcher.GODOT_ERROR, r["error"], r["hint"])
+		coerced[pname] = r["value"]
+	var previous: Dictionary = {}
+	var applied: Dictionary = {}
+	for pname: String in coerced:
+		previous[pname] = Codec.encode(node.get(pname))
+	for pname: String in coerced:
+		node.set(pname, coerced[pname])
+		applied[pname] = Codec.encode(node.get(pname))
+	return {"set": applied, "previous": previous}
+
+
+## Calls a method on a live node with decoded args and returns the encoded
+## result. A coroutine result is awaited.
+func _call_method(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var path: String = str(params.get("path", ""))
+	var node: Node = find(path)
+	if node == null:
+		return Dispatcher.make_error(
+			Dispatcher.NOT_FOUND, "No node at '%s' in the running game" % path,
+			"Call godot_game_get_tree to list nodes.")
+	var method: String = str(params.get("method", ""))
+	if method.is_empty() or not node.has_method(method):
+		return Dispatcher.make_error(
+			Dispatcher.GODOT_ERROR, "%s (%s) has no method '%s'" % [node.name, node.get_class(), method],
+			"Methods come from the node's class and its script; property setters work too (set_text, set_position).")
+	var raw_args: Variant = params.get("args", [])
+	if not (raw_args is Array):
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "args must be an array")
+	var args: Array = []
+	for a: Variant in raw_args:
+		args.append(Codec.decode(a))
+	var frame_start: int = Engine.get_process_frames()
+	var result: Variant = node.callv(method, args)
+	if result is Object and (result as Object).has_signal("completed"):
+		result = await (result as Object).completed
+	return {
+		"path": _path_of(node, scene_root()),
+		"method": method,
+		"result": Codec.encode(result),
+		"result_type": type_string(typeof(result)),
 		"frame_start": frame_start,
 		"frame_end": Engine.get_process_frames(),
 	}

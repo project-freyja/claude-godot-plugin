@@ -68,6 +68,8 @@ const calls = [
   ["godot_game_send_input", { events: [{ type: "action", action: "ui_right" }] }, true],
   ["godot_game_pause", {}, true],
   ["godot_game_step", { frames: 2 }, true],
+  ["godot_game_set_property", { path: "Player", properties: { visible: false } }, true],
+  ["godot_game_call_method", { path: ".", method: "get_child_count" }, true],
 ];
 
 let failed = false;

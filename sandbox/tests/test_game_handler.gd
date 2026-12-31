@@ -84,3 +84,19 @@ func test_build_event_refuses_bad_specs() -> void:
 	ok(not GameHandler.build_event({"type": "teleport"})["ok"], "unknown type")
 	ok(not GameHandler.build_event({"type": "wait", "frames": 100000})["ok"], "too many frames")
 	ok(not GameHandler.build_event({"type": "action", "action": "ui_up", "pressed": "yes"})["ok"], "pressed not bool")
+
+
+func test_apply_properties_is_all_or_nothing() -> void:
+	var node := Sprite2D.new()
+	node.position = Vector2(1, 2)
+	var r: Dictionary = GameHandler.apply_properties(node, {"position": [10, 20], "visible": false})
+	ok(not r.has("__error"), "applies")
+	eq(node.position, Vector2(10, 20), "position set")
+	eq(node.visible, false, "visible set")
+	eq(r["previous"]["position"], {"$type": "Vector2", "x": 1.0, "y": 2.0}, "previous encoded")
+	var bad: Dictionary = GameHandler.apply_properties(node, {"visible": true, "position": "nowhere"})
+	ok(bad.has("__error"), "bad value refused")
+	eq(node.visible, false, "nothing applied when one value is bad")
+	var refused: Dictionary = GameHandler.apply_properties(node, {"script": null})
+	ok(refused.has("__error"), "script is refused")
+	node.free()
