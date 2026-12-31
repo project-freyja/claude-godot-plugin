@@ -6,6 +6,8 @@ extends Node
 const Connection := preload("res://addons/claude_bridge/bridge_connection.gd")
 const Dispatcher := preload("res://addons/claude_bridge/rpc_dispatcher.gd")
 const SystemHandler := preload("res://addons/claude_bridge/handlers/system_handler.gd")
+const ProjectHandler := preload("res://addons/claude_bridge/handlers/project_handler.gd")
+const SceneHandler := preload("res://addons/claude_bridge/handlers/scene_handler.gd")
 
 const BIND_ADDRESS: String = "127.0.0.1"
 const TOKEN_PATH: String = "res://.godot/claude_bridge/token"
@@ -53,6 +55,9 @@ func _register_handlers() -> void:
 	var system: RefCounted = SystemHandler.new(_token, _started_at_ms)
 	system.register(_dispatcher)
 	_handlers.append(system)
+	for handler: RefCounted in [ProjectHandler.new(), SceneHandler.new()]:
+		handler.register(_dispatcher)
+		_handlers.append(handler)
 
 
 func _process(_delta: float) -> void:

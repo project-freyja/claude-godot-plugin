@@ -7,6 +7,25 @@ Single source of truth for every tool the server exposes. Status column:
 All tools return `{ ok: true, ...result }` or
 `{ ok: false, code, message, hint? }`.
 
+## Wire conventions
+
+- **Tagged Variants.** Values JSON cannot carry are objects with a `$type`
+  key, produced by the addon's `codec.gd` and accepted back by the same file
+  on write tools. Examples: `{"$type":"Vector2","x":448,"y":238}`,
+  `{"$type":"Color","r":0.85,"g":0.63,"b":0.4,"a":1,"html":"d9a166ff"}`,
+  `{"$type":"NodePath","path":"Player"}`,
+  `{"$type":"Resource","class":"Texture2D","path":"res://icon.svg"}`,
+  `{"$type":"Node","class":"Node2D","path":"/root/EditorNode/.../Main"}`.
+  Also covered: `Vector2i/3/3i/4/4i`, `Rect2/2i`, `Quaternion`, `Plane`,
+  `AABB`, `Basis`, `Transform2D/3D`, `Projection`, `RID`, `Callable`,
+  `Signal`. `StringName` becomes a plain string. Non-finite floats become
+  `null`. Floats carry Godot's single-precision noise (`0.1199999973`); that
+  is the stored value, not a bug.
+- **Error codes.** The addon fails a request with a JSON-RPC error whose
+  `data.code` is one of the codes below and whose `data.hint` is advice for
+  Claude. The server passes both through. A JSON-RPC error without
+  `data.code` becomes `GODOT_ERROR`.
+
 ## Error codes
 
 | Code | Meaning |
@@ -31,7 +50,7 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_project_get_info` | planned | Project name, Godot version, main scene, autoloads, project root path. |
+| `godot_project_get_info` | done | Project name, absolute path, Godot version, main scene, feature tags, rendering method, viewport size, autoloads, enabled editor plugins. |
 | `godot_project_list_files` | planned | List files under `res://` with optional glob and type filter. |
 | `godot_project_get_setting` | planned | Read a `ProjectSettings` key. |
 | `godot_project_set_setting` | planned | Write a `ProjectSettings` key. Destructive: requires `confirm: true`. |
@@ -42,9 +61,9 @@ All tools return `{ ok: true, ...result }` or
 
 | Tool | Status | Purpose |
 | --- | --- | --- |
-| `godot_scene_list_open` | planned | Scenes open in editor tabs, which is current. |
+| `godot_scene_list_open` | done | Scenes open in editor tabs, which is current. |
 | `godot_scene_open` | planned | Open a `.tscn` in the editor. |
-| `godot_scene_get_tree` | planned | Node tree of the edited scene as JSON. Params: `root` (NodePath), `depth`, `include_properties`. |
+| `godot_scene_get_tree` | done | Node tree of the edited scene as JSON. Params: `root` (NodePath), `depth`, `include_properties`. See details below. |
 | `godot_scene_save` | planned | Save the current scene or a named one. |
 | `godot_scene_create` | planned | New scene with a root node type, saved to a path. |
 | `godot_scene_instantiate` | planned | Instance a PackedScene under a parent node. |
@@ -111,6 +130,49 @@ All tools return `{ ok: true, ...result }` or
 | `godot_game_send_input` | planned | Key, mouse, or action press and release. |
 | `godot_game_pause` / `godot_game_step` | planned | Pause and advance N frames. |
 | `godot_game_eval` | planned | Run a GDScript expression in the runtime. Destructive. |
+
+## Tool details
+
+Shapes of the tools marked `done`. `godot_ping` is covered by its description.
+
+### `godot_project_get_info`
+
+No params. Returns `name`, `project_path` (absolute, trailing slash),
+`godot_version`, `main_scene` (res:// path, uid resolved), `features`
+(string array), `rendering_method`, `viewport_size: {width, height}`,
+`autoloads: [{name, path, singleton}]`, `editor_plugins` (plugin.cfg paths).
+
+### `godot_scene_list_open`
+
+No params. Returns `scenes` (res:// paths of open tabs) and `current` (the
+edited scene's path, `""` if none or unsaved).
+
+### `godot_scene_get_tree`
+
+Params, all optional:
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `root` | string | scene root | NodePath relative to the scene root to start from. |
+| `depth` | int, -1..64 | 10 | Levels of children below the start node. `0` lists only that node and reports `child_count`. `-1` means unlimited (capped at 64). |
+| `include_properties` | bool | false | Add `properties` per node. |
+
+Returns `scene_file_path` and `root`, a node entry. Node entry fields:
+`name`, `type` (built-in class), `path` (relative to the scene root, `"."`
+for the root), and when present: `script` (res:// path or `<built-in>`),
+`instance` (the sub-scene's path for instanced nodes), `unique_name`
+(`true` when `%Name` access is on), `groups` (non-internal groups),
+`instanced_children` (count of nodes inside an instanced sub-scene, which
+are not listed), `children` (array of entries) or `child_count` (when
+`depth` ran out), and `properties`.
+
+`properties` holds the editor-visible properties whose value differs from
+the class or script default, which is what the `.tscn` stores. Values are
+tagged Variants. The entry is omitted when nothing differs. Node bookkeeping
+fields (`name`, `owner`, `script`, `process_*`, `editor_description`) are
+excluded. Use `godot_node_get_properties` (planned) for the full set.
+
+Errors: `NOT_FOUND` when no scene is open or `root` does not resolve.
 
 ## Destructive tools
 

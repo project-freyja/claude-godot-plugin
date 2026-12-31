@@ -2,39 +2,62 @@
 
 Read this first. Update it at the end of every session.
 
-**Last updated:** 2026-12-30
+**Last updated:** 2026-12-31 (session 2)
 
 ## Where we are
 
-Phase 0, Foundation, nearly complete. The full chain works end to end:
-MCP client over stdio to `server/`, WebSocket to the editor addon, `godot_ping`
-answers with the live Godot version. Verified against a headless editor with
-`server/scripts/smoke.mjs`. `.mcp.json` registers the server with Claude Code
-and `claude mcp list` sees it. The one unverified step is calling `godot_ping`
-from an interactive Claude Code session, which needs the user to approve the
-project server once.
+Phase 1, See the project, in progress. First three read-only tools work
+against the sandbox: `godot_project_get_info`, `godot_scene_list_open` and
+`godot_scene_get_tree` (with `root`, `depth`, `include_properties`). The
+`Codec` helper (`addons/claude_bridge/codec.gd`) tags non-JSON Variants and
+decodes them back. Application error codes now reach Claude as the string
+codes in `docs/TOOLS.md` instead of a generic `GODOT_ERROR`. All verified
+with `server/scripts/smoke.mjs`, which now exercises every read tool and one
+expected `NOT_FOUND`.
+
+Phase 0 was closed earlier the same day: `godot_ping` round-trips from an
+interactive Claude Code session; with the editor closed the tool returns a
+structured `BRIDGE_DISCONNECTED` error with a hint.
+
+Observed: after launching the editor the bridge takes roughly ten seconds to
+start listening. A ping in that window returns `BRIDGE_DISCONNECTED`.
+
+Note for the next session: Claude Code starts the `godot` MCP server once
+per session, so tools added since the session began are not visible to the
+session's own `mcp__godot__*` tools until it restarts. Test new tools with
+`smoke.mjs`, then confirm from a fresh session.
 
 ## Done
 
 - Repo, layout, docs
 - `sandbox/`: minimal Godot 4.7 project, one scene, one script, addon symlink
 - `server/`: TypeScript MCP server, `BridgeClient` with token handshake,
-  reconnect and timeouts, `godot_ping` tool, smoke test script
+  reconnect and timeouts, `forward()` helper for read tools, smoke test
 - `addons/claude_bridge/`: EditorPlugin, loopback WebSocket server, JSON-RPC
-  dispatcher, `session.hello` and `system.ping`, token file, ring-buffer log
+  dispatcher with application error codes, `session.hello`, `system.ping`,
+  token file, ring-buffer log, `codec.gd`
+- Tools: `godot_ping`, `godot_project_get_info`, `godot_scene_list_open`,
+  `godot_scene_get_tree` (2026-12-31)
 
 ## In progress
 
-Nothing.
+Phase 1 read-only tools. Remaining from the plan: `godot_project_list_files`,
+`godot_node_get_properties`, `godot_script_read`, `godot_script_search`,
+`godot_script_get_errors`, `godot_editor_get_log`.
 
 ## Next up
 
-1. User: open a Code session in this folder, approve the `godot` MCP server
-   when asked, open `sandbox/` in the Godot editor, ask Claude to call
-   `godot_ping`
-2. Phase 1: read-only tools. Start with `godot_project_get_info` and
-   `godot_scene_get_tree`, which need the `Codec` helper for Variants
-3. Forward `ClaudeBridgeLog` lines to the server as JSON-RPC notifications
+1. Confirm the three new tools from a fresh Claude Code session (the
+   current session's MCP server predates them)
+2. `godot_node_get_properties`: full property list with types, hints and
+   defaults, built on the same `_modified_properties` logic in
+   `scene_handler.gd`
+3. `godot_script_read` and `godot_project_list_files`, which need the
+   `INVALID_PATH` guard for paths outside `res://`
+4. `godot_editor_get_log` from `ClaudeBridgeLog.recent()`, then forward log
+   lines as JSON-RPC notifications
+5. Consider a short connect retry in `BridgeClient` so a ping during editor
+   startup waits instead of failing
 
 ## Open questions
 
@@ -49,3 +72,6 @@ Nothing.
 - Home directory is itself a git repo; this is a nested repo inside it
 - Shell profile prints `[MC] Loading theme: default` on every command; ignore it
 - No standalone `claude` CLI. Bundled binary path is in `docs/CONVENTIONS.md`
+- Launch the editor from the repo root with the command in
+  `docs/CONVENTIONS.md`; the bridge log line `[claude_bridge] info: listening`
+  on stdout confirms the addon started

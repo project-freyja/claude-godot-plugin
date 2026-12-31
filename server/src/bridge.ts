@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import WebSocket from "ws";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
-import { fail, type ToolError } from "./result.js";
+import { fail, isErrorCode, type ToolError } from "./result.js";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -164,7 +164,7 @@ export class BridgeClient {
       this.pending.delete(res.id);
       clearTimeout(p.timer);
       if (res.error !== undefined) {
-        p.reject(new BridgeError(fail("GODOT_ERROR", res.error.message)));
+        p.reject(new BridgeError(toolErrorFrom(res.error)));
       } else {
         p.resolve(res.result);
       }
@@ -184,6 +184,17 @@ export class BridgeClient {
     }
     this.pending.clear();
   }
+}
+
+/**
+ * The editor tags application errors with `data.code` (a docs/TOOLS.md code)
+ * and an optional `data.hint`. Anything else is a generic GODOT_ERROR.
+ */
+function toolErrorFrom(error: JsonRpcResponse["error"] & object): ToolError {
+  const data = isObject(error.data) ? error.data : {};
+  const code = isErrorCode(data["code"]) ? data["code"] : "GODOT_ERROR";
+  const hint = typeof data["hint"] === "string" && data["hint"] !== "" ? data["hint"] : undefined;
+  return fail(code, error.message, hint);
 }
 
 function disconnected(message: string, hint?: string): ToolError {

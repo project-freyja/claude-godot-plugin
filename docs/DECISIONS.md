@@ -98,3 +98,36 @@ overwrites it, and a stale token never authenticates anything.
 `@modelcontextprotocol/sdk` (reference MCP implementation), `ws` (WebSocket
 client), `zod` (tool input schemas). Dev: `typescript`, `tsx`, `@types/node`,
 `@types/ws`. Nothing else without a new entry here.
+
+## 010. 2026-12-31. Tagged dictionaries for non-JSON Variants
+
+**Context.** Vectors, colors, paths and object references have no JSON form.
+Options: stringify them (`"Vector2(1, 2)"`), positional arrays (`[1, 2]`),
+or self-describing objects.
+
+**Decision.** Objects with a `$type` key and named fields:
+`{"$type": "Vector2", "x": 1, "y": 2}`. One file, `codec.gd`, owns both
+directions. Colors also carry an `html` field for readability. Objects
+become `{"$type": "Node"|"Resource"|"Object", ...}` references, never
+their contents.
+
+**Consequences.** Payloads are a little larger than arrays but Claude can
+read them without a legend, and write tools can decode a value without
+knowing the target property's type in advance. Floats show Godot's
+single-precision noise; rounding would hide the stored value, so they are
+left as is.
+
+## 011. 2026-12-31. Application error codes travel in JSON-RPC `error.data`
+
+**Context.** JSON-RPC reserves numeric codes; the tool contract in
+`docs/TOOLS.md` uses string codes (`NOT_FOUND`, `INVALID_PATH`, ...). The
+server used to collapse every editor error to `GODOT_ERROR`.
+
+**Decision.** The dispatcher gives each application code a numeric JSON-RPC
+code and puts the string name in `error.data.code`, with optional advice in
+`error.data.hint`. The server trusts `data.code` when it is a known code and
+falls back to `GODOT_ERROR` otherwise.
+
+**Consequences.** Handlers write `Dispatcher.make_error(Dispatcher.NOT_FOUND,
+message, hint)` and Claude sees the documented code. New codes need a line in
+`rpc_dispatcher.gd`, `result.ts` and `docs/TOOLS.md`.

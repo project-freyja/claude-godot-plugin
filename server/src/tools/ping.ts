@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { BridgeClient, BridgeError } from "../bridge.js";
-import { ok, toMcp, type McpToolResponse } from "../result.js";
+import type { BridgeClient } from "../bridge.js";
+import { forward } from "./forward.js";
 
 /** Phase 0 smoke test: proves the whole chain from Claude to the editor. */
 export function registerPing(server: McpServer, bridge: BridgeClient): void {
@@ -13,14 +13,6 @@ export function registerPing(server: McpServer, bridge: BridgeClient): void {
         "project name and bridge uptime. Use it to check the connection before other tools.",
       inputSchema: {},
     },
-    async (): Promise<McpToolResponse> => {
-      try {
-        const result = await bridge.call("system.ping");
-        return toMcp(ok({ editor: result }));
-      } catch (err) {
-        if (err instanceof BridgeError) return toMcp(err.toolError);
-        throw err;
-      }
-    },
+    () => forward(bridge, "system.ping", {}, (editor) => ({ editor })),
   );
 }

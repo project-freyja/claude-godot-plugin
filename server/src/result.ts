@@ -1,12 +1,19 @@
 /** Error codes shared with docs/TOOLS.md. Keep the two in sync. */
-export type ErrorCode =
-  | "BRIDGE_DISCONNECTED"
-  | "RUNTIME_DISCONNECTED"
-  | "NOT_FOUND"
-  | "INVALID_PATH"
-  | "GODOT_ERROR"
-  | "TIMEOUT"
-  | "DESTRUCTIVE_CONFIRM";
+export const ERROR_CODES = [
+  "BRIDGE_DISCONNECTED",
+  "RUNTIME_DISCONNECTED",
+  "NOT_FOUND",
+  "INVALID_PATH",
+  "GODOT_ERROR",
+  "TIMEOUT",
+  "DESTRUCTIVE_CONFIRM",
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export function isErrorCode(value: unknown): value is ErrorCode {
+  return typeof value === "string" && (ERROR_CODES as readonly string[]).includes(value);
+}
 
 export interface ToolError {
   readonly ok: false;
