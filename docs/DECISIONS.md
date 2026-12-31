@@ -166,3 +166,42 @@ editor on `sandbox/`, spawning a headless one when none is listening.
 project. The GDScript runner has no mocking or fixtures; tests that need the
 editor go in the integration suite instead. The integration suite needs a
 Godot binary and takes about ten seconds when it has to start one.
+
+## 014. 2026-12-31. Script diagnostics come from the editor's language server
+
+**Context.** `godot_script_get_errors` and `godot_script_write` need parse
+and analysis errors with positions. Godot 4.7 offers no scripting API for
+them: `GDScript.reload()` returns only OK or `ERR_PARSE_ERROR`, and the
+messages go to stderr and the Output panel as text. Options were scraping
+the Output panel after a reload, or the editor's built-in GDScript language
+server (LSP over TCP, port 6005, on by default).
+
+**Decision.** The Node server keeps a minimal LSP client (`server/src/lsp.ts`)
+that sends `textDocument/didOpen` with the text, waits for
+`publishDiagnostics`, and sends `didClose`. Nothing else of the protocol is
+used. New error code `LSP_DISCONNECTED` when it is off or on another port.
+
+**Consequences.** Structured diagnostics with line, column, severity and
+message, including warnings, for text that need not be on disk, in a few
+milliseconds. This is the one place the server talks to the editor other
+than through the bridge, and the one feature that needs an editor setting
+left at its default. Probe results that shaped the tools: the analyzer does
+not run on a file with a parse error, so such a file reports no warnings;
+and the server's `didOpen` handler loads the script resource into the
+editor's cache, which is why a fresh file can report `reloaded: true`.
+
+## 015. 2026-12-31. File writes are undo steps that restore the previous content
+
+**Context.** CLAUDE.md requires every editor mutation to be undoable. The
+editor itself does not make file saves undoable, and the script editor's
+own undo is per text buffer.
+
+**Decision.** `script.write` commits an `EditorUndoRedoManager` action
+whose undo rewrites the previous content, or deletes the file when it was
+new, and reloads a cached script either way. The action lands in the global
+history since it is not tied to a scene.
+
+**Consequences.** Undo works from the editor's Edit menu and from Ctrl+Z
+when the focus is not in a text editor with its own history. A write to a
+script open in the script editor shows up there after the editor's own
+external-change reload, which happens when it regains focus.

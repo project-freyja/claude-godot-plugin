@@ -125,6 +125,9 @@ The integration suite reuses an editor that is already serving the sandbox
 a message when the editor is up but another scene is current. Set
 `GODOT_BIN` if Godot is not at `/Applications/Godot.app`.
 
+`GODOT_MCP_DEBUG_LSP=1` makes the server log every language-server frame
+to stderr and makes the integration helper show the server's stderr.
+
 Every tool gets integration tests for its happy path, each param, and each
 documented error code. GDScript helpers that do not need the editor get a
 test script in `sandbox/tests/`, listed in `sandbox/tests/run.gd`. Server

@@ -10,6 +10,15 @@ extends RefCounted
 const SIDECAR_EXTENSIONS: PackedStringArray = ["import", "uid"]
 ## Folders never walked: editor cache, VCS, legacy import cache.
 const SKIPPED_DIRS: PackedStringArray = [".godot", ".git", ".import"]
+## Text source files that script.write may create or replace. Scenes,
+## resources and project.godot have their own tools.
+const WRITABLE_EXTENSIONS: PackedStringArray = [
+	"gd", "gdshader", "gdshaderinc", "txt", "md", "json", "cfg", "csv", "ini",
+	"xml", "yaml", "yml", "toml", "glsl",
+]
+## The addon's own folder. Rewriting it from inside the running bridge
+## would reload the code that is executing the request.
+const ADDON_DIR: String = "res://addons/claude_bridge/"
 
 
 ## Returns a clean "res://..." path, "res://" for the project root, or ""
@@ -44,6 +53,14 @@ static func relative(res_path: String) -> String:
 
 static func is_sidecar(res_path: String) -> bool:
 	return res_path.get_extension() in SIDECAR_EXTENSIONS
+
+
+static func is_writable_text(res_path: String) -> bool:
+	return res_path.get_extension().to_lower() in WRITABLE_EXTENSIONS
+
+
+static func is_in_addon(res_path: String) -> bool:
+	return res_path.begins_with(ADDON_DIR)
 
 
 ## Every file under dir_path as res:// paths, sorted. Skips hidden entries,

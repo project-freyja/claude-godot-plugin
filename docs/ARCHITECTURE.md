@@ -35,7 +35,9 @@ Claude Code's only contact point. Speaks MCP over stdio. Responsibilities:
 - Downscale and cap screenshot payloads.
 
 It has no knowledge of Godot internals. Everything editor-shaped is a remote
-call.
+call, with one exception: script diagnostics come from the editor's own
+GDScript language server on port 6005 (decision 014), which the server
+reaches directly with a minimal LSP client.
 
 ### 2. Editor bridge (`addons/claude_bridge/`, GDScript, `@tool`)
 

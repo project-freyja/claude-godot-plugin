@@ -11,11 +11,18 @@ export interface ToolCall {
 
 /** The built server over stdio, as Claude Code would run it. */
 export async function startServer(): Promise<Client> {
+  // The server's stderr is noise unless debugging; piped output must be drained
+  // or the child blocks once the pipe fills. GODOT_MCP_DEBUG_LSP=1 shows it all.
+  const debug = process.env["GODOT_MCP_DEBUG_LSP"] === "1";
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [serverEntry, "--project", sandboxPath],
-    stderr: "pipe",
+    env,
+    stderr: debug ? "inherit" : "pipe",
   });
+  transport.stderr?.on("data", () => undefined);
   const client = new Client({ name: "integration-tests", version: "0.0.0" });
   await client.connect(transport);
   return client;

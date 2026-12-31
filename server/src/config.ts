@@ -8,6 +8,8 @@ export interface Config {
   readonly bridgePort: number;
   /** File the editor writes its session token to. */
   readonly tokenPath: string;
+  /** Port of the editor's GDScript language server (Editor Settings > Network). */
+  readonly lspPort: number;
 }
 
 function readArg(argv: readonly string[], flag: string): string | undefined {
@@ -20,14 +22,20 @@ export function loadConfig(argv: readonly string[] = process.argv.slice(2)): Con
   const projectPath = path.resolve(
     readArg(argv, "--project") ?? process.env["GODOT_PROJECT_PATH"] ?? process.cwd(),
   );
-  const portRaw = readArg(argv, "--port") ?? process.env["GODOT_BRIDGE_PORT"] ?? "6505";
-  const bridgePort = Number.parseInt(portRaw, 10);
-  if (!Number.isInteger(bridgePort) || bridgePort <= 0 || bridgePort > 65535) {
-    throw new Error(`Invalid bridge port: ${portRaw}`);
-  }
+  const bridgePort = parsePort(readArg(argv, "--port") ?? process.env["GODOT_BRIDGE_PORT"] ?? "6505", "bridge");
+  const lspPort = parsePort(readArg(argv, "--lsp-port") ?? process.env["GODOT_LSP_PORT"] ?? "6005", "language server");
   return {
     projectPath,
     bridgePort,
     tokenPath: path.join(projectPath, ".godot", "claude_bridge", "token"),
+    lspPort,
   };
+}
+
+function parsePort(raw: string, what: string): number {
+  const port = Number.parseInt(raw, 10);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`Invalid ${what} port: ${raw}`);
+  }
+  return port;
 }

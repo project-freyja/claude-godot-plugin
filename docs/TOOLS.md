@@ -35,6 +35,7 @@ All tools return `{ ok: true, ...result }` or
 | Code | Meaning |
 | --- | --- |
 | `BRIDGE_DISCONNECTED` | Editor bridge not reachable. Is the editor open with the addon enabled? |
+| `LSP_DISCONNECTED` | The editor's GDScript language server is not reachable. Enable it in Editor Settings > Network > Language Server (default port 6005). Only script diagnostics need it. |
 | `RUNTIME_DISCONNECTED` | No running game connected. Use `godot_run_start`. |
 | `NOT_FOUND` | Node, file or resource path does not exist. |
 | `INVALID_PATH` | Path escapes the project root or is malformed. |
@@ -90,8 +91,8 @@ All tools return `{ ok: true, ...result }` or
 | Tool | Status | Purpose |
 | --- | --- | --- |
 | `godot_script_read` | done | Read a `.gd` file, or any text file in the project. Params: `path`, `max_bytes`. See details below. |
-| `godot_script_write` | planned | Write a `.gd` file and trigger reload. Returns parse errors if any. |
-| `godot_script_get_errors` | planned | Current parse and analysis errors across the project. |
+| `godot_script_write` | done | Write a text source file as one undo step, reload it if loaded, return the editor's diagnostics for the new text. Params: `path`, `text`, `check_only`. See details below. |
+| `godot_script_get_errors` | done | Parse and analysis errors and warnings across the project, a directory or one file, from the editor's language server. Params: `path`, `glob`, `include_warnings`, `max_files`. See details below. |
 | `godot_script_search` | done | Regex search over project text files, `.gd` by default. Params: `pattern`, `path`, `glob`, `case_sensitive`, `context`, `max_results`. See details below. |
 | `godot_script_get_class_info` | planned | Methods, properties, signals of a built-in class, from `ClassDB`. |
 
@@ -199,6 +200,65 @@ found), `truncated` and `files_searched`. Walks the same files as
 
 Errors: `GODOT_ERROR` for an invalid regex or empty pattern,
 `INVALID_PATH`, `NOT_FOUND`.
+
+### Diagnostics (shared by `godot_script_get_errors` and `godot_script_write`)
+
+Script errors come from the editor's GDScript language server (decision
+014), which the server reaches on `127.0.0.1:6005` by default
+(`--lsp-port`, `GODOT_LSP_PORT`). Each diagnostic is
+`{path, line, column, end_line, end_column, severity, message}` with
+1-based positions and `severity` one of `error`, `warning`, `information`,
+`hint`. The analyzer only runs on files that parse, so a file with a parse
+error reports no warnings until the parse error is fixed. Warnings follow
+the project's GDScript warning settings.
+
+### `godot_script_get_errors`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | `res://` | A `.gd` file, or a directory checked recursively. |
+| `glob` | string | `*.gd` | Wildcard on the project-relative path, for directories. |
+| `include_warnings` | bool | true | Include warnings in `diagnostics`; counts are always both. |
+| `max_files` | int, 1..2000 | 200 | Files to check; `files_truncated` says if more matched. |
+
+Returns `files_checked`, `files_truncated`, `error_count`, `warning_count`
+and `diagnostics`. Each file is read through the editor and sent to the
+language server as text, so unsaved editor buffers are not seen; the disk
+content is what is checked.
+
+Errors: `INVALID_PATH`, `NOT_FOUND`, `LSP_DISCONNECTED`, `TIMEOUT`.
+
+### `godot_script_write`
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | File to write. Missing folders are created. |
+| `text` | string | required | Complete new content. |
+| `check_only` | bool | false | Report diagnostics only; write nothing. |
+
+Writes `.gd`, `.gdshader`, `.gdshaderinc`, `.json`, `.md`, `.txt`, `.cfg`,
+`.csv` and similar text sources. Refuses with `INVALID_PATH`: scenes and
+resources (`.tscn`, `.tres`, use the scene and resource tools),
+`project.godot`, directories, paths outside `res://`, and anything under
+`res://addons/claude_bridge/`, since the bridge cannot rewrite itself while
+it is running the request.
+
+The write is one `EditorUndoRedoManager` action named `Claude: write
+<file>`: undo restores the previous content, or removes a file that was
+new. If the editor has the script resource cached (attached to a node, open
+in the script editor, or just seen by the filesystem scan) it is reloaded in
+place with state kept, and `reloaded` is `true`; `reload_error` carries the
+Godot error when the new text does not compile. The file is written even
+when it has errors, so Claude can fix them in the next call.
+
+Returns `path`, `written`, `created`, `bytes`, `reloaded`, `reload_error?`
+and `diagnostics`: `{available: true, error_count, warning_count,
+diagnostics}` for `.gd` files, or `{available: false, reason|code, ...}`
+when the file is not a script or the language server could not be reached
+(the write still happened). With `check_only`: `path`, `written: false`,
+`exists` and `diagnostics`.
+
+Errors: `INVALID_PATH`, `GODOT_ERROR` (missing `text`, write failure).
 
 ### `godot_editor_get_log`
 

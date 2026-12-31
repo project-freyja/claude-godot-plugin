@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -15,6 +15,8 @@ const EXPECTED_TOOLS = [
   "godot_node_get_properties",
   "godot_script_read",
   "godot_script_search",
+  "godot_script_get_errors",
+  "godot_script_write",
   "godot_editor_get_log",
 ];
 
@@ -379,6 +381,130 @@ describe("godot_script_search", () => {
     expectError(await callTool(client, "godot_script_search", { pattern: "" }), "GODOT_ERROR", "empty");
     expectError(await callTool(client, "godot_script_search", { pattern: "x", path: "../" }), "INVALID_PATH", "escape");
     expectError(await callTool(client, "godot_script_search", { pattern: "x", path: "nope" }), "NOT_FOUND", "missing");
+  });
+});
+
+describe("godot_script_get_errors", () => {
+  test("the sandbox and the addon compile clean", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_script_get_errors"), "errors");
+    assert.ok(Number(body["files_checked"]) >= 2, "checks project and addon scripts");
+    assert.equal(body["files_truncated"], false);
+    assert.equal(body["error_count"], 0, JSON.stringify(body["diagnostics"]));
+    assert.equal(body["warning_count"], 0, JSON.stringify(body["diagnostics"]));
+    assert.deepEqual(body["diagnostics"], []);
+  });
+
+  test("a single file, a directory, and max_files", async (t) => {
+    if (!needsEditor(t)) return;
+    const one = expectOk(await callTool(client, "godot_script_get_errors", { path: "scripts/main.gd" }), "one");
+    assert.equal(one["files_checked"], 1);
+    const dir = expectOk(await callTool(client, "godot_script_get_errors", { path: "scripts" }), "dir");
+    assert.equal(dir["files_checked"], 1);
+    const capped = expectOk(await callTool(client, "godot_script_get_errors", { max_files: 1 }), "capped");
+    assert.equal(capped["files_checked"], 1);
+    assert.equal(capped["files_truncated"], true);
+    expectError(await callTool(client, "godot_script_get_errors", { path: "nope" }), "NOT_FOUND", "missing");
+    expectError(await callTool(client, "godot_script_get_errors", { path: "../" }), "INVALID_PATH", "escape");
+  });
+});
+
+describe("godot_script_write", () => {
+  const tmpRes = "res://scripts/_claude_write_test.gd";
+  const tmpAbs = path.join(sandboxPath, "scripts", "_claude_write_test.gd");
+  // A parse error stops the analyzer, so broken yields one error and no warnings;
+  // warned parses fine and yields one UNUSED_VARIABLE warning.
+  const broken = "extends Node\n\nfunc f() -> int:\n\tvar unused := 1\n\treturn 1 +\n";
+  const warned = "extends Node\n\nfunc f() -> int:\n\tvar unused := 1\n\treturn 1\n";
+  const fixed = "extends Node\n\nfunc f() -> int:\n\treturn 1\n";
+
+  after(async () => {
+    await rm(tmpAbs, { force: true });
+    await rm(tmpAbs + ".uid", { force: true });
+  });
+
+  test("check_only reports diagnostics without writing", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: broken, check_only: true }), "check");
+    assert.equal(body["written"], false);
+    assert.equal(body["exists"], false);
+    const diag = asRecord(body["diagnostics"], "diagnostics");
+    assert.equal(diag["available"], true);
+    assert.equal(diag["error_count"], 1);
+    assert.equal(diag["warning_count"], 0, "parse errors suppress warnings");
+    const [error] = asArray(diag["diagnostics"], "list").map((d) => asRecord(d, "d"));
+    assert.equal(error!["severity"], "error");
+    assert.equal(error!["line"], 5);
+    assert.equal(error!["column"], 11);
+    assert.equal(error!["path"], tmpRes);
+    assert.match(String(error!["message"]), /Expected expression/);
+
+    const warn = expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: warned, check_only: true }), "warned");
+    const wdiag = asRecord(warn["diagnostics"], "diagnostics");
+    assert.equal(wdiag["error_count"], 0);
+    assert.equal(wdiag["warning_count"], 1);
+    const [warning] = asArray(wdiag["diagnostics"], "list").map((d) => asRecord(d, "d"));
+    assert.equal(warning!["severity"], "warning");
+    assert.equal(warning!["line"], 4);
+    assert.match(String(warning!["message"]), /UNUSED_VARIABLE/);
+
+    expectError(await callTool(client, "godot_script_read", { path: tmpRes }), "NOT_FOUND", "not written");
+  });
+
+  test("writes a new file, reports its errors, then the fix comes back clean", async (t) => {
+    if (!needsEditor(t)) return;
+    const first = expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: broken }), "write broken");
+    assert.equal(first["path"], tmpRes);
+    assert.equal(first["written"], true);
+    assert.equal(first["created"], true);
+    assert.equal(first["bytes"], Buffer.byteLength(broken));
+    // The editor caches a script resource as soon as its filesystem sees the file,
+    // so a reload can happen even for a brand-new script; a broken one fails to reload.
+    assert.equal(typeof first["reloaded"], "boolean");
+    if (first["reloaded"] === true) assert.match(String(first["reload_error"]), /Parse error/i);
+    assert.equal(asRecord(first["diagnostics"], "d")["error_count"], 1);
+    const onDisk = await readFile(tmpAbs, "utf8");
+    assert.equal(onDisk, broken, "the file is written even with errors");
+
+    const second = expectOk(await callTool(client, "godot_script_write", { path: tmpRes, text: fixed }), "write fixed");
+    assert.equal(second["created"], false);
+    assert.equal(second["reloaded"], true, "the script is cached by now");
+    assert.equal(second["reload_error"], undefined);
+    assert.deepEqual(asRecord(second["diagnostics"], "d"), { available: true, error_count: 0, warning_count: 0, diagnostics: [] });
+    assert.equal(await readFile(tmpAbs, "utf8"), fixed);
+
+    const read = expectOk(await callTool(client, "godot_script_read", { path: tmpRes }), "read back");
+    assert.equal(read["text"], fixed);
+    const errors = expectOk(await callTool(client, "godot_script_get_errors", { path: tmpRes }), "errors");
+    assert.equal(errors["error_count"], 0);
+  });
+
+  test("non-gd text files are written without analysis", async (t) => {
+    if (!needsEditor(t)) return;
+    const notes = "res://scripts/_claude_write_test.md";
+    try {
+      const body = expectOk(await callTool(client, "godot_script_write", { path: notes, text: "# notes\n" }), "md");
+      assert.equal(body["written"], true);
+      assert.equal(asRecord(body["diagnostics"], "d")["available"], false);
+    } finally {
+      await rm(path.join(sandboxPath, "scripts", "_claude_write_test.md"), { force: true });
+    }
+  });
+
+  test("refuses scenes, the addon, escapes and directories", async (t) => {
+    if (!needsEditor(t)) return;
+    const scene = expectError(await callTool(client, "godot_script_write", { path: "scenes/x.tscn", text: "" }), "INVALID_PATH", "tscn");
+    assert.match(String(scene["hint"]), /own tools/);
+    expectError(await callTool(client, "godot_script_write", { path: "project.godot", text: "" }), "INVALID_PATH", "project.godot");
+    const addon = expectError(
+      await callTool(client, "godot_script_write", { path: "addons/claude_bridge/plugin.gd", text: "" }),
+      "INVALID_PATH",
+      "addon",
+    );
+    assert.match(String(addon["message"]), /Refusing/);
+    expectError(await callTool(client, "godot_script_write", { path: "../x.gd", text: "" }), "INVALID_PATH", "escape");
+    expectError(await callTool(client, "godot_script_write", { path: "scripts", text: "" }), "INVALID_PATH", "directory");
+    assert.equal(await readFile(path.join(sandboxPath, "scripts", "main.gd"), "utf8").then((s) => s.startsWith("extends Node2D")), true, "main.gd untouched");
   });
 });
 

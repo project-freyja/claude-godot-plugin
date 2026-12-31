@@ -1,6 +1,8 @@
 @tool
 extends RefCounted
-## script.* methods. Read-only for now: file text and regex search over res://.
+## script.* methods: file text, regex search, and undoable writes over res://.
+## Parse errors are not read here; the server asks the editor's language
+## server for them (decision 014).
 
 const Dispatcher := preload("res://addons/claude_bridge/rpc_dispatcher.gd")
 const ProjectPaths := preload("res://addons/claude_bridge/project_paths.gd")
@@ -17,6 +19,7 @@ const SEARCH_MAX_FILE_BYTES: int = 2 * 1024 * 1024
 func register(dispatcher: RefCounted) -> void:
 	dispatcher.register("script.read", _read)
 	dispatcher.register("script.search", _search)
+	dispatcher.register("script.write", _write)
 
 
 func _read(params: Dictionary, _conn: RefCounted) -> Dictionary:
@@ -118,3 +121,94 @@ func _read_lines_for_search(path: String) -> PackedStringArray:
 	if bytes.is_empty() or bytes.find(0) != -1:
 		return PackedStringArray()
 	return bytes.get_string_from_utf8().split("\n")
+
+
+## Result of the last _apply_write, since undo/redo callbacks cannot return.
+var _last_write: Dictionary = {}
+
+
+## Writes a text source file as one undo step. Ctrl+Z restores the previous
+## content, or removes the file if it was new. A script that is loaded
+## (attached to a node, open in the editor) is reloaded in place with its
+## state kept, the way the editor reloads externally changed scripts.
+func _write(params: Dictionary, _conn: RefCounted) -> Dictionary:
+	var raw: String = str(params.get("path", ""))
+	var path: String = ProjectPaths.normalize(raw)
+	if path.is_empty() or path == "res://":
+		return Dispatcher.make_error(
+			Dispatcher.INVALID_PATH, "Not a file inside the project: %s" % raw,
+			"Use a res:// path or one relative to the project root, such as scripts/player.gd.")
+	if not ProjectPaths.is_writable_text(path):
+		return Dispatcher.make_error(
+			Dispatcher.INVALID_PATH, "Not a writable text file: %s" % path,
+			"This tool writes source files (.gd, .gdshader, .json, .md, ...). Scenes and resources have their own tools.")
+	if ProjectPaths.is_in_addon(path):
+		return Dispatcher.make_error(
+			Dispatcher.INVALID_PATH, "Refusing to write inside %s" % ProjectPaths.ADDON_DIR,
+			"The bridge cannot rewrite itself while it is running the request. Edit the addon from its repository.")
+	if DirAccess.dir_exists_absolute(path):
+		return Dispatcher.make_error(Dispatcher.INVALID_PATH, "%s is a directory" % path)
+	var text_value: Variant = params.get("text", null)
+	if not (text_value is String):
+		return Dispatcher.make_error(Dispatcher.GODOT_ERROR, "text is required and must be a string")
+	var text: String = text_value
+	var existed: bool = FileAccess.file_exists(path)
+	if bool(params.get("check_only", false)):
+		return {"path": path, "written": false, "exists": existed}
+
+	var previous: String = FileAccess.get_file_as_string(path) if existed else ""
+	var undo: EditorUndoRedoManager = EditorInterface.get_editor_undo_redo()
+	undo.create_action("Claude: write %s" % path.get_file())
+	undo.add_do_method(self, "_apply_write", path, text)
+	if existed:
+		undo.add_undo_method(self, "_apply_write", path, previous)
+	else:
+		undo.add_undo_method(self, "_remove_written", path)
+	undo.commit_action()
+
+	if _last_write.get("error", OK) != OK:
+		return Dispatcher.make_error(
+			Dispatcher.GODOT_ERROR, "Cannot write %s: %s" % [path, error_string(_last_write["error"])])
+	var out: Dictionary = {
+		"path": path,
+		"written": true,
+		"created": not existed,
+		"bytes": text.to_utf8_buffer().size(),
+		"reloaded": _last_write.get("reloaded", false),
+	}
+	if _last_write.has("reload_error"):
+		out["reload_error"] = _last_write["reload_error"]
+	return out
+
+
+func _apply_write(path: String, text: String) -> void:
+	_last_write = {"error": OK, "reloaded": false}
+	var dir: String = path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(dir):
+		var made: Error = DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+		if made != OK:
+			_last_write["error"] = made
+			return
+	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_last_write["error"] = FileAccess.get_open_error()
+		return
+	f.store_string(text)
+	f.close()
+	EditorInterface.get_resource_filesystem().update_file(path)
+	if ResourceLoader.has_cached(path):
+		var res: Resource = ResourceLoader.load(path)
+		if res is Script:
+			var script: Script = res
+			script.source_code = text
+			var err: Error = script.reload(true)
+			_last_write["reloaded"] = true
+			if err != OK:
+				_last_write["reload_error"] = error_string(err)
+
+
+func _remove_written(path: String) -> void:
+	_last_write = {"error": OK, "reloaded": false}
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	EditorInterface.get_resource_filesystem().update_file(path)

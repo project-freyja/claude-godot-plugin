@@ -1,6 +1,7 @@
 /** Error codes shared with docs/TOOLS.md. Keep the two in sync. */
 export const ERROR_CODES = [
   "BRIDGE_DISCONNECTED",
+  "LSP_DISCONNECTED",
   "RUNTIME_DISCONNECTED",
   "NOT_FOUND",
   "INVALID_PATH",

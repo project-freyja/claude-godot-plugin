@@ -50,7 +50,7 @@ export class FakeBridge {
     await new Promise<void>((resolve) => this.wss!.once("listening", resolve));
     const address = this.wss.address();
     if (address === null || typeof address === "string") throw new Error("unexpected address");
-    this._config = { projectPath, bridgePort: address.port, tokenPath };
+    this._config = { projectPath, bridgePort: address.port, tokenPath, lspPort: 1 };
     this.wss.on("connection", (ws) => {
       this.sockets.add(ws);
       ws.on("close", () => this.sockets.delete(ws));

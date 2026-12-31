@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { BridgeClient } from "./bridge.js";
 import { loadConfig } from "./config.js";
 import { log } from "./log.js";
+import { LspClient } from "./lsp.js";
 import { registerAllTools } from "./tools/index.js";
 
 async function main(): Promise<void> {
@@ -15,8 +16,9 @@ async function main(): Promise<void> {
     log.info(`editor notification ${method}: ${JSON.stringify(params)}`);
   });
 
+  const lsp = new LspClient(config);
   const server = new McpServer({ name: "claude-godot-mcp", version: "0.1.0" });
-  registerAllTools(server, bridge);
+  registerAllTools(server, bridge, lsp);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -24,6 +26,7 @@ async function main(): Promise<void> {
 
   const shutdown = (): void => {
     bridge.close();
+    lsp.close();
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
