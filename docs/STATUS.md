@@ -17,8 +17,15 @@ bridge log). Shared helpers: `property_reader.gd` for properties,
 `edited_scene.gd` for scene-relative paths, `project_paths.gd` for the
 res:// path guard and file walk (decision 012).
 
-Only `godot_script_get_errors` is left from the Phase 1 list. Next session
-starts with a test suite for the tools so far. The `Codec` helper
+Tests exist on three layers (decision 013, commands in
+`docs/CONVENTIONS.md`): 19 server unit tests with an in-process fake editor,
+18 GDScript tests for the codec and path guard, and 21 integration tests
+that call every tool through the built server. All pass against Godot 4.7,
+from the user's terminal as well.
+
+Phase 1's exit test is met: from a live Claude Code session,
+`godot_scene_get_tree` described the sandbox scene with nothing pasted
+(2026-12-31). Only `godot_script_get_errors` is left from the Phase 1 list. The `Codec` helper
 (`addons/claude_bridge/codec.gd`) tags non-JSON Variants and decodes them
 back. Application error codes now reach Claude as the string
 codes in `docs/TOOLS.md` instead of a generic `GODOT_ERROR`. All verified
@@ -32,10 +39,11 @@ structured `BRIDGE_DISCONNECTED` error with a hint.
 Observed: after launching the editor the bridge takes roughly ten seconds to
 start listening. A ping in that window returns `BRIDGE_DISCONNECTED`.
 
-Note for the next session: Claude Code starts the `godot` MCP server once
-per session, so tools added since the session began are not visible to the
-session's own `mcp__godot__*` tools until it restarts. Test new tools with
-`smoke.mjs`, then confirm from a fresh session.
+Note: Claude Code starts the `godot` MCP server once per session, so tools
+added mid-session are not visible to the session's own `mcp__godot__*`
+tools until the server restarts. In practice it picked the new tools up
+after the integration suite rebuilt `dist/`; if it does not, test with the
+integration suite and confirm from a fresh session.
 
 ## Done
 
@@ -50,25 +58,21 @@ session's own `mcp__godot__*` tools until it restarts. Test new tools with
   `godot_scene_list_open`, `godot_scene_get_tree`,
   `godot_node_get_properties`, `godot_script_read`, `godot_script_search`,
   `godot_editor_get_log` (2026-12-31)
+- Tests: `server/test/unit`, `server/test/integration`, `sandbox/tests`
+  (2026-12-31)
 
 ## In progress
 
 Phase 1 read-only tools. Remaining from the plan: `godot_script_get_errors`.
-Uncommitted in the working tree: list_files, script_read, script_search,
-editor_get_log and the shared file walk.
 
 ## Next up
 
-1. Tests: an automated suite that drives the built server against a
-   headless editor on `sandbox/` and asserts on each tool's shape and
-   error codes. `smoke.mjs` is the seed; it already calls every tool with
-   expected successes and failures
-2. Confirm the tools from a fresh Claude Code session (the current
-   session's MCP server predates them)
-3. `godot_script_get_errors`: needs a way to read parse errors; check
+1. `godot_script_get_errors`: needs a way to read parse errors; check
    `ScriptEditor` and `EditorInterface.get_script_editor()` in 4.7
-4. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
-5. Consider a short connect retry in `BridgeClient` so a ping during editor
+2. Phase 2 opener: `godot_scene_open`, which also lets the integration
+   suite open `main.tscn` itself instead of relying on editor state
+3. Forward `ClaudeBridgeLog` lines as JSON-RPC notifications
+4. Consider a short connect retry in `BridgeClient` so a ping during editor
    startup waits instead of failing
 
 ## Open questions

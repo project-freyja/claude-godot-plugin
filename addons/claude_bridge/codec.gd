@@ -122,9 +122,11 @@ static func decode(value: Variant, depth: int = 0) -> Variant:
 		"Rect2i":
 			return Rect2i(_i(dict, "x"), _i(dict, "y"), _i(dict, "w"), _i(dict, "h"))
 		"Color":
-			if dict.has("html"):
+			if dict.has("r") and dict.has("g") and dict.has("b"):
+				return Color(_f(dict, "r"), _f(dict, "g"), _f(dict, "b"), _f(dict, "a", 1.0))
+			if dict.has("html") and Color.html_is_valid(str(dict["html"])):
 				return Color.html(str(dict["html"]))
-			return Color(_f(dict, "r"), _f(dict, "g"), _f(dict, "b"), _f(dict, "a", 1.0))
+			return Color()
 		"Quaternion":
 			return Quaternion(_f(dict, "x"), _f(dict, "y"), _f(dict, "z"), _f(dict, "w", 1.0))
 		"Resource":

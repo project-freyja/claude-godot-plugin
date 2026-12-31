@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { ensureEditor, sandboxPath, type EditorHandle } from "../helpers/editor.js";
+import { asArray, asRecord, callTool, startServer, type Json } from "../helpers/mcp.js";
+
+const EXPECTED_TOOLS = [
+  "godot_ping",
+  "godot_project_get_info",
+  "godot_project_list_files",
+  "godot_scene_list_open",
+  "godot_scene_get_tree",
+  "godot_node_get_properties",
+  "godot_script_read",
+  "godot_script_search",
+  "godot_editor_get_log",
+];
+
+let editor: EditorHandle | null = null;
+let client: Client;
+let sceneOpen = false;
+
+before(async () => {
+  editor = await ensureEditor();
+  if (editor === null) return;
+  client = await startServer();
+  const open = await callTool(client, "godot_scene_list_open");
+  sceneOpen = open.body["current"] === "res://scenes/main.tscn";
+});
+
+after(async () => {
+  await client?.close();
+  await editor?.stop();
+});
+
+/** Skips the test when no Godot binary is available at all. */
+function needsEditor(t: { skip(msg: string): void }): boolean {
+  if (editor === null) {
+    t.skip("no Godot editor available (set GODOT_BIN)");
+    return false;
+  }
+  return true;
+}
+
+/** Skips when the editor is up but main.tscn is not the edited scene. */
+function needsScene(t: { skip(msg: string): void }): boolean {
+  if (!needsEditor(t)) return false;
+  if (!sceneOpen) {
+    t.skip("res://scenes/main.tscn is not the edited scene; open it in the editor");
+    return false;
+  }
+  return true;
+}
+
+function expectOk(call: { isError: boolean; body: Json }, what: string): Json {
+  assert.equal(call.isError, false, `${what} failed: ${JSON.stringify(call.body)}`);
+  assert.equal(call.body["ok"], true);
+  return call.body;
+}
+
+function expectError(call: { isError: boolean; body: Json }, code: string, what: string): Json {
+  assert.equal(call.isError, true, `${what} should have failed: ${JSON.stringify(call.body)}`);
+  assert.equal(call.body["ok"], false);
+  assert.equal(call.body["code"], code, `${what}: ${JSON.stringify(call.body)}`);
+  assert.equal(typeof call.body["message"], "string");
+  return call.body;
+}
+
+describe("server", () => {
+  test("exposes exactly the documented tools", async (t) => {
+    if (!needsEditor(t)) return;
+    const tools = await client.listTools();
+    assert.deepEqual(tools.tools.map((x) => x.name).sort(), [...EXPECTED_TOOLS].sort());
+    for (const tool of tools.tools) {
+      assert.ok(tool.description && tool.description.length > 40, `${tool.name} needs a real description`);
+    }
+  });
+});
+
+describe("godot_ping", () => {
+  test("reports the editor", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_ping"), "ping");
+    const ed = asRecord(body["editor"], "editor");
+    assert.equal(ed["editor"], true);
+    assert.match(String(ed["godot_version"]), /^4\./);
+    assert.equal(ed["project_name"], "Claude Bridge Sandbox");
+    assert.equal(ed["project_path"], sandboxPath + "/");
+    assert.ok(typeof ed["uptime_ms"] === "number" && ed["uptime_ms"] >= 0);
+  });
+});
+
+describe("godot_project_get_info", () => {
+  test("describes the sandbox project", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_project_get_info"), "get_info");
+    assert.equal(body["name"], "Claude Bridge Sandbox");
+    assert.equal(body["main_scene"], "res://scenes/main.tscn");
+    assert.equal(body["rendering_method"], "forward_plus");
+    assert.deepEqual(body["viewport_size"], { width: 960, height: 540 });
+    assert.ok(asArray(body["features"], "features").includes("Forward Plus"));
+    assert.deepEqual(body["autoloads"], []);
+    assert.deepEqual(body["editor_plugins"], ["res://addons/claude_bridge/plugin.cfg"]);
+  });
+});
+
+describe("godot_project_list_files", () => {
+  test("lists files with editor types and hides sidecars", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_project_list_files"), "list_files");
+    assert.equal(body["path"], "res://");
+    const files = asArray(body["files"], "files").map((f) => asRecord(f, "file"));
+    const paths = files.map((f) => String(f["path"]));
+    assert.ok(paths.includes("res://scripts/main.gd"));
+    assert.ok(paths.includes("res://scenes/main.tscn"));
+    assert.ok(paths.includes("res://project.godot"));
+    assert.ok(paths.includes("res://addons/claude_bridge/plugin.gd"), "follows the addon symlink");
+    assert.ok(!paths.some((p) => p.endsWith(".uid") || p.endsWith(".import")), "no sidecars");
+    assert.ok(!paths.some((p) => p.startsWith("res://.godot/")), "no .godot");
+    assert.deepEqual(paths, [...paths].sort(), "sorted");
+    const byPath = new Map(files.map((f) => [String(f["path"]), f]));
+    assert.equal(byPath.get("res://scripts/main.gd")?.["type"], "GDScript");
+    assert.equal(byPath.get("res://scenes/main.tscn")?.["type"], "PackedScene");
+    assert.equal(byPath.get("res://project.godot")?.["type"], undefined, "no type for non-resources");
+    assert.equal(body["total"], files.length);
+    assert.equal(body["truncated"], false);
+  });
+
+  test("glob, type, recursive, include_sidecars and limit", async (t) => {
+    if (!needsEditor(t)) return;
+    const scenes = expectOk(await callTool(client, "godot_project_list_files", { glob: "scenes/*" }), "glob");
+    assert.deepEqual(scenes["files"], [{ path: "res://scenes/main.tscn", type: "PackedScene" }]);
+
+    const scripts = expectOk(await callTool(client, "godot_project_list_files", { type: "GDScript" }), "type");
+    for (const f of asArray(scripts["files"], "files")) assert.equal(asRecord(f, "file")["type"], "GDScript");
+    assert.ok(asArray(scripts["files"], "files").length >= 2);
+
+    const shallow = expectOk(await callTool(client, "godot_project_list_files", { recursive: false }), "shallow");
+    const shallowPaths = asArray(shallow["files"], "files").map((f) => String(asRecord(f, "f")["path"]));
+    assert.ok(shallowPaths.includes("res://project.godot"));
+    assert.ok(!shallowPaths.includes("res://scripts/main.gd"));
+
+    const side = expectOk(
+      await callTool(client, "godot_project_list_files", { path: "scripts", include_sidecars: true }),
+      "sidecars",
+    );
+    const sidePaths = asArray(side["files"], "files").map((f) => String(asRecord(f, "f")["path"]));
+    assert.ok(sidePaths.includes("res://scripts/main.gd.uid"));
+
+    const limited = expectOk(await callTool(client, "godot_project_list_files", { limit: 1 }), "limit");
+    assert.equal(asArray(limited["files"], "files").length, 1);
+    assert.equal(limited["truncated"], true);
+    assert.ok(Number(limited["total"]) > 1);
+  });
+
+  test("refuses escapes and missing folders", async (t) => {
+    if (!needsEditor(t)) return;
+    expectError(await callTool(client, "godot_project_list_files", { path: "../" }), "INVALID_PATH", "escape");
+    expectError(await callTool(client, "godot_project_list_files", { path: "/tmp" }), "INVALID_PATH", "absolute");
+    expectError(await callTool(client, "godot_project_list_files", { path: "nope" }), "NOT_FOUND", "missing");
+  });
+});
+
+describe("godot_scene_list_open", () => {
+  test("reports open scenes", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(await callTool(client, "godot_scene_list_open"), "list_open");
+    assert.equal(body["current"], "res://scenes/main.tscn");
+    assert.ok(asArray(body["scenes"], "scenes").includes("res://scenes/main.tscn"));
+  });
+});
+
+describe("godot_scene_get_tree", () => {
+  test("returns the sandbox tree with modified properties", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(await callTool(client, "godot_scene_get_tree", { include_properties: true }), "tree");
+    assert.equal(body["scene_file_path"], "res://scenes/main.tscn");
+    const root = asRecord(body["root"], "root");
+    assert.equal(root["name"], "Main");
+    assert.equal(root["type"], "Node2D");
+    assert.equal(root["path"], ".");
+    assert.equal(root["script"], "res://scripts/main.gd");
+    assert.equal(root["properties"], undefined, "root has nothing modified");
+    const children = asArray(root["children"], "children").map((c) => asRecord(c, "child"));
+    assert.deepEqual(
+      children.map((c) => [c["name"], c["type"], c["path"]]),
+      [
+        ["Background", "ColorRect", "Background"],
+        ["Player", "ColorRect", "Player"],
+        ["Label", "Label", "Label"],
+      ],
+    );
+    const player = asRecord(children[1]!["properties"], "player properties");
+    assert.deepEqual(Object.keys(player).sort(), ["color", "position", "size"]);
+    assert.deepEqual(player["position"], { $type: "Vector2", x: 448, y: 238 });
+    assert.deepEqual(player["size"], { $type: "Vector2", x: 64, y: 64 });
+    assert.equal(asRecord(player["color"], "color")["html"], "d9a166ff");
+    const label = asRecord(children[2]!["properties"], "label properties");
+    assert.equal(label["text"], "Sandbox. Arrow keys move the square.");
+  });
+
+  test("root and depth narrow the result", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(await callTool(client, "godot_scene_get_tree", { root: "Player", depth: 0 }), "subtree");
+    assert.deepEqual(body["root"], { name: "Player", type: "ColorRect", path: "Player" });
+
+    const shallow = expectOk(await callTool(client, "godot_scene_get_tree", { depth: 0 }), "depth 0");
+    const root = asRecord(shallow["root"], "root");
+    assert.equal(root["children"], undefined);
+    assert.equal(root["child_count"], 3);
+
+    const plain = expectOk(await callTool(client, "godot_scene_get_tree"), "default");
+    for (const c of asArray(asRecord(plain["root"], "root")["children"], "children")) {
+      assert.equal(asRecord(c, "child")["properties"], undefined, "no properties unless asked");
+    }
+  });
+
+  test("unknown root is NOT_FOUND with a hint", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectError(await callTool(client, "godot_scene_get_tree", { root: "DoesNotExist" }), "NOT_FOUND", "root");
+    assert.match(String(body["hint"]), /relative to the scene root/);
+  });
+});
+
+describe("godot_node_get_properties", () => {
+  test("only_modified matches what the scene file stores", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(
+      await callTool(client, "godot_node_get_properties", { path: "Player", only_modified: true }),
+      "player",
+    );
+    assert.equal(body["name"], "Player");
+    assert.equal(body["type"], "ColorRect");
+    assert.equal(body["script"], undefined);
+    const props = asArray(body["properties"], "properties").map((p) => asRecord(p, "prop"));
+    assert.deepEqual(props.map((p) => p["name"]).sort(), ["color", "position", "size"]);
+    for (const p of props) {
+      assert.equal(p["modified"], true);
+      assert.equal(p["source"], "class");
+      assert.ok("default" in p, `${String(p["name"])} should carry its default`);
+    }
+    const color = props.find((p) => p["name"] === "color")!;
+    assert.equal(color["type"], "Color");
+    assert.equal(color["category"], "ColorRect");
+    assert.deepEqual(color["default"], { $type: "Color", r: 1, g: 1, b: 1, a: 1, html: "ffffffff" });
+  });
+
+  test("full listing has types, hints, categories and script variables", async (t) => {
+    if (!needsScene(t)) return;
+    const body = expectOk(await callTool(client, "godot_node_get_properties", { path: "." }), "root");
+    assert.equal(body["script"], "res://scripts/main.gd");
+    const props = asArray(body["properties"], "properties").map((p) => asRecord(p, "prop"));
+    const byName = new Map(props.map((p) => [String(p["name"]), p]));
+
+    const speed = byName.get("speed_scale");
+    assert.ok(speed, "exported script variable listed");
+    assert.equal(speed["source"], "script");
+    assert.equal(speed["category"], "main.gd");
+    assert.equal(speed["type"], "float");
+    assert.equal(speed["value"], 1);
+    assert.equal(speed["modified"], false);
+    assert.equal(speed["default"], undefined, "default only when modified");
+
+    const material = byName.get("material");
+    assert.ok(material);
+    assert.equal(material["type"], "Resource");
+    assert.equal(material["hint"], "resource_type");
+    assert.match(String(material["hint_string"]), /ShaderMaterial/);
+    assert.equal(material["value"], null);
+
+    const z = byName.get("z_index");
+    assert.ok(z);
+    assert.equal(z["hint"], "range");
+    assert.equal(z["category"], "CanvasItem");
+
+    for (const skipped of ["name", "owner", "script", "process_mode"]) {
+      assert.ok(!byName.has(skipped), `${skipped} is bookkeeping, not listed`);
+    }
+    const modified = props.filter((p) => p["modified"] === true);
+    assert.deepEqual(modified, [], "sandbox root has no modified properties");
+  });
+
+  test("bad path is NOT_FOUND", async (t) => {
+    if (!needsScene(t)) return;
+    expectError(await callTool(client, "godot_node_get_properties", { path: "Nope/Deeper" }), "NOT_FOUND", "path");
+  });
+});
+
+describe("godot_script_read", () => {
+  test("returns the exact file text and metadata", async (t) => {
+    if (!needsEditor(t)) return;
+    const onDisk = await readFile(path.join(sandboxPath, "scripts", "main.gd"), "utf8");
+    const body = expectOk(await callTool(client, "godot_script_read", { path: "scripts/main.gd" }), "read");
+    assert.equal(body["path"], "res://scripts/main.gd");
+    assert.equal(body["text"], onDisk);
+    assert.equal(body["size_bytes"], Buffer.byteLength(onDisk));
+    assert.equal(body["line_count"], onDisk.split("\n").filter((_, i, a) => i < a.length - 1 || a[i] !== "").length);
+    assert.equal(body["truncated"], false);
+    assert.equal(body["type"], "GDScript");
+  });
+
+  test("accepts res:// and uid://, truncates on max_bytes", async (t) => {
+    if (!needsEditor(t)) return;
+    const viaRes = expectOk(await callTool(client, "godot_script_read", { path: "res://scenes/main.tscn", max_bytes: 64 }), "res");
+    assert.equal(viaRes["truncated"], true);
+    assert.ok(Buffer.byteLength(String(viaRes["text"])) <= 64);
+    assert.equal(viaRes["type"], "PackedScene");
+    const viaUid = expectOk(await callTool(client, "godot_script_read", { path: "uid://c1sandbox0main" }), "uid");
+    assert.equal(viaUid["path"], "res://scenes/main.tscn");
+    assert.equal(viaUid["truncated"], false);
+  });
+
+  test("refuses escapes, directories and binary files", async (t) => {
+    if (!needsEditor(t)) return;
+    expectError(await callTool(client, "godot_script_read", { path: "../CLAUDE.md" }), "INVALID_PATH", "parent");
+    expectError(await callTool(client, "godot_script_read", { path: "/etc/hosts" }), "INVALID_PATH", "absolute");
+    expectError(await callTool(client, "godot_script_read", { path: "user://x" }), "INVALID_PATH", "user");
+    expectError(await callTool(client, "godot_script_read", { path: "" }), "INVALID_PATH", "empty");
+    const dir = expectError(await callTool(client, "godot_script_read", { path: "scripts" }), "NOT_FOUND", "dir");
+    assert.match(String(dir["hint"]), /is a directory/);
+    expectError(await callTool(client, "godot_script_read", { path: "missing.gd" }), "NOT_FOUND", "missing");
+    expectError(await callTool(client, "godot_script_read", { path: ".godot/uid_cache.bin" }), "GODOT_ERROR", "binary");
+  });
+});
+
+describe("godot_script_search", () => {
+  test("finds matches with 1-based lines and context", async (t) => {
+    if (!needsEditor(t)) return;
+    const onDisk = (await readFile(path.join(sandboxPath, "scripts", "main.gd"), "utf8")).split("\n");
+    const expectedLine = onDisk.findIndex((l) => l.startsWith("func _process(")) + 1;
+    assert.ok(expectedLine > 0);
+    const body = expectOk(await callTool(client, "godot_script_search", { pattern: "^func _process\\(", context: 1 }), "search");
+    const matches = asArray(body["matches"], "matches").map((m) => asRecord(m, "match"));
+    const hit = matches.find((m) => m["path"] === "res://scripts/main.gd");
+    assert.ok(hit, "main.gd matched");
+    assert.equal(hit["line"], expectedLine);
+    assert.equal(hit["text"], onDisk[expectedLine - 1]);
+    assert.deepEqual(hit["before"], [onDisk[expectedLine - 2]]);
+    assert.deepEqual(hit["after"], [onDisk[expectedLine]]);
+    assert.equal(body["total"], matches.length);
+    assert.equal(body["truncated"], false);
+    assert.ok(Number(body["files_searched"]) >= 2, "addon scripts are searched too");
+    for (const m of matches) assert.ok(String(m["path"]).endsWith(".gd"), "default glob is *.gd");
+  });
+
+  test("glob, case folding, max_results and path", async (t) => {
+    if (!needsEditor(t)) return;
+    const tscn = (await readFile(path.join(sandboxPath, "scenes", "main.tscn"), "utf8")).split("\n");
+    const expected = tscn.filter((l) => /color/i.test(l)).length;
+    const body = expectOk(
+      await callTool(client, "godot_script_search", { pattern: "color", glob: "*.tscn", case_sensitive: false }),
+      "tscn",
+    );
+    assert.equal(body["total"], expected);
+    assert.equal(body["files_searched"], 1);
+    const noContext = asRecord(asArray(body["matches"], "matches")[0], "match");
+    assert.equal(noContext["before"], undefined);
+
+    const sensitive = expectOk(
+      await callTool(client, "godot_script_search", { pattern: "color", glob: "*.tscn" }),
+      "sensitive",
+    );
+    assert.ok(Number(sensitive["total"]) < expected, "case-sensitive finds fewer");
+
+    const capped = expectOk(await callTool(client, "godot_script_search", { pattern: "func ", max_results: 1 }), "cap");
+    assert.equal(asArray(capped["matches"], "matches").length, 1);
+    assert.equal(capped["truncated"], true);
+
+    const scoped = expectOk(await callTool(client, "godot_script_search", { pattern: "func ", path: "scripts" }), "scoped");
+    assert.equal(scoped["files_searched"], 1);
+  });
+
+  test("bad regex, empty pattern and bad paths are errors", async (t) => {
+    if (!needsEditor(t)) return;
+    const bad = expectError(await callTool(client, "godot_script_search", { pattern: "(" }), "GODOT_ERROR", "regex");
+    assert.match(String(bad["hint"]), /PCRE2/);
+    expectError(await callTool(client, "godot_script_search", { pattern: "" }), "GODOT_ERROR", "empty");
+    expectError(await callTool(client, "godot_script_search", { pattern: "x", path: "../" }), "INVALID_PATH", "escape");
+    expectError(await callTool(client, "godot_script_search", { pattern: "x", path: "nope" }), "NOT_FOUND", "missing");
+  });
+});
+
+describe("godot_editor_get_log", () => {
+  test("returns recent lines from the editor or the bridge", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_editor_get_log", { count: 500 }), "log");
+    const lines = asArray(body["lines"], "lines");
+    assert.ok(["editor", "bridge"].includes(String(body["source"])));
+    assert.ok(Number(body["total"]) >= lines.length);
+    assert.ok(lines.some((l) => String(l).includes("[claude_bridge] info: listening")), "bridge start is in the log");
+
+    const one = expectOk(await callTool(client, "godot_editor_get_log", { count: 1 }), "one");
+    assert.equal(asArray(one["lines"], "lines").length, 1);
+    assert.equal(asArray(one["lines"], "lines")[0], lines[lines.length - 1], "count takes from the end");
+  });
+
+  test("source=bridge is only the addon's lines", async (t) => {
+    if (!needsEditor(t)) return;
+    const body = expectOk(await callTool(client, "godot_editor_get_log", { source: "bridge" }), "bridge");
+    assert.equal(body["source"], "bridge");
+    const lines = asArray(body["lines"], "lines");
+    assert.ok(lines.length > 0);
+    for (const l of lines) assert.match(String(l), /^\[claude_bridge\] /);
+  });
+});

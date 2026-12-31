@@ -95,6 +95,41 @@ npm --prefix server run build
 node server/scripts/smoke.mjs sandbox
 ```
 
+### Tests
+
+Three layers, no test framework dependencies (decision 013).
+
+```bash
+# everything: unit, GDScript, then integration (builds first)
+npm --prefix server test
+```
+
+```bash
+# server unit tests: config, result shaping, BridgeClient against an in-process fake editor
+npm --prefix server run test:unit
+```
+
+```bash
+# GDScript tests for codec.gd and project_paths.gd, headless, no editor needed
+npm --prefix server run test:godot
+```
+
+```bash
+# integration: the built server over stdio against an editor on sandbox/
+npm --prefix server run test:integration
+```
+
+The integration suite reuses an editor that is already serving the sandbox
+(your open one); otherwise it launches a headless editor with
+`res://scenes/main.tscn` open and stops it afterwards. Scene tests skip with
+a message when the editor is up but another scene is current. Set
+`GODOT_BIN` if Godot is not at `/Applications/Godot.app`.
+
+Every tool gets integration tests for its happy path, each param, and each
+documented error code. GDScript helpers that do not need the editor get a
+test script in `sandbox/tests/`, listed in `sandbox/tests/run.gd`. Server
+code with logic gets a unit test; the thin tool registrations do not.
+
 Registration with Claude Code is the committed `.mcp.json` at the repo root
 (project scope). Claude Code reads it when a session opens in this folder and
 asks you to approve the `godot` server once. Paths in it are relative to the

@@ -148,3 +148,21 @@ resource types and its `.gdignore` rules for free, and results match what
 the FileSystem dock shows. The cost is that a file tool needs the editor
 open, which every other tool needs anyway. Later write tools get the same
 guard without new code.
+
+## 013. 2026-12-31. Tests without test frameworks
+
+**Context.** The server needs unit and integration tests; the addon's pure
+helpers (codec, path guard) deserve tests too. Options were vitest or jest
+for Node and GUT or gdUnit4 for GDScript.
+
+**Decision.** Node's built-in `node:test` and `node:assert`, run through the
+existing `tsx`, for the server. For GDScript, a 40-line runner
+(`sandbox/tests/run.gd`) executed with `godot --headless --script`, and a
+`test_case.gd` base that collects failures instead of aborting. Integration
+tests drive the built server over stdio as a real MCP client against an
+editor on `sandbox/`, spawning a headless one when none is listening.
+
+**Consequences.** Zero new dependencies and nothing to install in the Godot
+project. The GDScript runner has no mocking or fixtures; tests that need the
+editor go in the integration suite instead. The integration suite needs a
+Godot binary and takes about ten seconds when it has to start one.
